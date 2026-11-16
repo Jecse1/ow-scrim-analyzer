@@ -7,6 +7,7 @@ DB 모델은 문자열 애노테이션("DBEvent" 등)이라 런타임 import 불
 """
 from config import NUMERIC_FIELDS, ROUND_TRANSITION_DRIFT_SEC, effective_video_delta
 from parsers.log_parser import resolve_map_type
+from parsers.log_merge import merge_fields_from_column
 from services.fight_analysis import (
     compute_fights,
     format_fights_for_api,
@@ -164,6 +165,8 @@ def _db_match_to_dict(m: "DBMatch", *, full: bool = False) -> dict:
         "total_final_blows_t1": m.total_final_blows_t1 or 0,
         "total_final_blows_t2": m.total_final_blows_t2 or 0,
         "pauses": [{"start_sec": p.start_sec, "end_sec": p.end_sec, "duration": p.duration} for p in (m.pauses or [])],
+        # 재시작 병합 매치만: log_merge(화면 표시) + log_segments(영상 링크 구간별 퍼즈). 단일 로그 매치는 키 없음.
+        **merge_fields_from_column(getattr(m, "log_merge", None), summary=True),
         "rounds": [], "stats": [], "fights": [], "fight_metrics": {},
         "timeline": {"duration_sec": dur},
     }

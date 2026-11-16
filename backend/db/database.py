@@ -35,6 +35,8 @@ _COLUMN_PATCHES = [
     # 세션 종류(NULL = 스크림, 'tournament' = 대회 공식 경기)·대회 결과 출처 URL
     ("sessions", "kind", "ALTER TABLE sessions ADD COLUMN kind VARCHAR"),
     ("sessions", "source_url", "ALTER TABLE sessions ADD COLUMN source_url VARCHAR"),
+    # 재시작으로 갈린 로그를 이어 붙인 매치의 병합 요약(JSON 텍스트, NULL = 로그 1개) — parsers/log_merge.summary_for_db
+    ("matches", "log_merge", "ALTER TABLE matches ADD COLUMN log_merge TEXT"),
 ]
 
 

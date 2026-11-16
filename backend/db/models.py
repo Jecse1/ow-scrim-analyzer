@@ -49,6 +49,8 @@ class Match(Base):
     winner_source = Column(String, nullable=True)
     # 판정 경로·근거 JSON(services/winner_source 모듈 설명). NULL = 아직 기록 없음(재파싱·백필 전).
     winner_detail = Column(Text, nullable=True)
+    # 재시작 로그 병합 요약(JSON, NULL = 로그 1개). 원본은 scrim_rowdata_log/{session}_{n}.partK.txt, 전체 기록은 meta log_merge
+    log_merge = Column(Text, nullable=True)
     # 'log' = 로그 파싱 매치(기존 전부), 'manual' = 로그 없는 수기 등록 매치(rounds/events/player_stats 없음)
     source = Column(String, nullable=False, server_default="log")
     video_url = Column(String)

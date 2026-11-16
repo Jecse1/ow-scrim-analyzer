@@ -30,3 +30,4 @@ class RosterResponse(BaseModel):
     teams: List[RosterTeam] = Field(description="항상 2개, slot 1 → 2 순")
     warnings: List[RosterWarning] = Field(description="precheck_log_text 경고(+ roster_extra_team)")
     warning_count: int
+    merge: Optional[dict] = Field(default=None, description="file2 로 병합했을 때만 — parsers/log_merge.summary_for_db")

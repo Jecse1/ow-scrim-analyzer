@@ -39,6 +39,26 @@ def log_match_index(session_id: str, file_name: str):
     return int(m.group(1)) if m else None
 
 
+def log_part_name(session_id: str, match_index: int, part: int) -> str:
+    """재시작 병합 매치의 원본 로그 파일 이름. '{id}_{n}.txt'(병합본·rebuild 대상)와 겹치지 않는다."""
+    return f"{session_id}_{match_index}.part{part}.txt"
+
+
+def list_log_part_files(row_dir: str, session_id: str, match_index=None) -> list:
+    """병합 원본 [(match_index, part, path)] — '{id}_{n}.part{k}.txt' 정확 일치만(형제 세션 '{id}_1' 제외)."""
+    try:
+        names = os.listdir(row_dir)
+    except FileNotFoundError:
+        return []
+    found = []
+    for name in names:
+        m = re.fullmatch(re.escape(session_id) + r"_([0-9]+)\.part([0-9]+)\.txt", name)
+        if m and (match_index is None or int(m.group(1)) == int(match_index)):
+            found.append((int(m.group(1)), int(m.group(2)), f"{row_dir}/{name}"))
+    found.sort()
+    return found
+
+
 def list_log_files(row_dir: str, session_id: str) -> list:
     """세션의 로그 파일 [(match_index, path)] — 경로 문자열 정렬(기존 sorted(glob) 순서와 같음)."""
     try:

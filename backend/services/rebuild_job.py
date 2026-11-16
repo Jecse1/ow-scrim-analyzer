@@ -21,7 +21,7 @@ _TASK: Optional[asyncio.Task] = None   # 참조 보관(GC 로 작업이 사라�
 _STATUS: dict = {"state": "idle"}
 
 _FIELDS = ("job_id", "started_at", "finished_at", "phase", "sessions", "matches", "rounds", "events",
-           "parse_errors", "backup_created", "error", "reason")
+           "parse_errors", "merge_rewritten", "backup_created", "error", "reason")
 
 
 def _now() -> str:
@@ -74,7 +74,7 @@ async def _runner(run, job: dict) -> None:
     try:
         res = await run(jid, lambda phase: _set_phase(jid, phase))
         _STATUS = {**_blank("done"), **job, "finished_at": _now(), "phase": "done",
-                   **{k: res.get(k) for k in ("sessions", "matches", "rounds", "events", "parse_errors")},
+                   **{k: res.get(k) for k in ("sessions", "matches", "rounds", "events", "parse_errors", "merge_rewritten")},
                    "backup_created": os.path.basename(res.get("backup_created") or "") or None}
         tprint(f"[REBUILD] done job={jid}")
     except Exception as e:

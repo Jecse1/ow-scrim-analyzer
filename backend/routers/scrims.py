@@ -30,13 +30,15 @@ except Exception as _e:
     _DB_AVAILABLE = False
     _DB_IMPORT_ERROR = f'{type(_e).__name__}: {_e}'
 
-from config import DATA_FILE, ROW_DATA_DIR, NUMERIC_FIELDS, BASE_TEAM
-from session_ids import require_session_id, is_valid_session_id, is_valid_hour, list_log_files
+from config import DATA_FILE, ROW_DATA_DIR, NUMERIC_FIELDS, BASE_TEAM, ROUND_TRANSITION_DRIFT_SEC
+from session_ids import (require_session_id, is_valid_session_id, is_valid_hour, list_log_files,
+                         list_log_part_files, log_part_name)
 import config as _config  # DISCORD_WEBHOOK_URL 은 호출 시점에 읽는다(테스트에서 교체 가능)
 from schemas import ScrimManualInput, BatchDeleteRequest, WinnerOverrideInput, SessionPatchInput, MatchPatchInput
 from cache import _invalidate_response_cache
 from serializers import _db_match_to_dict, _db_session_to_dict
-from parsers.log_parser import parse_overwatch_log, parse_log_timestamp, time_str_to_seconds
+from parsers.log_parser import parse_overwatch_log, parse_log_timestamp, time_str_to_seconds, resolve_map_type
+from parsers.log_merge import merge_restart_logs, MergeError, summary_for_db, peek_map_mode
 from parsers.log_precheck import precheck_log_text, precheck_summary
 from services.winner_source import derive_winner_source
 from services.abilities import extract_abilities, store_match_abilities, forget_match_abilities, start_backfill
@@ -87,6 +89,7 @@ def _delete_scrim_files(scrim_id: str) -> list[str]:
     patterns = [
         f"{ROW_DATA_DIR}/{scrim_id}_meta.json",
         *(path for _, path in list_log_files(ROW_DATA_DIR, scrim_id)),
+        *(path for _, _, path in list_log_part_files(ROW_DATA_DIR, scrim_id)),   # 재시작 병합 원본
     ]
     for path in patterns:
         if os.path.exists(path):
@@ -100,16 +103,18 @@ def _delete_scrim_files(scrim_id: str) -> list[str]:
 
 
 def _delete_match_file(scrim_id: str, match_index: int) -> list[str]:
-    """매치 로그 파일 삭제, 실패 시 warning 반환"""
+    """매치 로그 파일(+ 재시작 병합 원본) 삭제, 실패 시 warning 반환"""
     warnings = []
-    path = f"{ROW_DATA_DIR}/{scrim_id}_{match_index}.txt"
-    if os.path.exists(path):
-        try:
-            os.remove(path)
-            tprint(f"[DELETE] 파일 삭제: {path}")
-        except Exception as e:
-            tprint(f"[DELETE] 파일 삭제 실패: {path}: {e}")
-            warnings.append(f"파일 삭제 실패 ({os.path.basename(path)})")
+    paths = [f"{ROW_DATA_DIR}/{scrim_id}_{match_index}.txt",
+             *(path for _, _, path in list_log_part_files(ROW_DATA_DIR, scrim_id, match_index))]
+    for path in paths:
+        if os.path.exists(path):
+            try:
+                os.remove(path)
+                tprint(f"[DELETE] 파일 삭제: {path}")
+            except Exception as e:
+                tprint(f"[DELETE] 파일 삭제 실패: {path}: {e}")
+                warnings.append(f"파일 삭제 실패 ({os.path.basename(path)})")
     return warnings
 
 
@@ -577,11 +582,45 @@ def _decode_log_bytes(content: bytes):
         return content.decode("cp949", errors="ignore"), True
 
 
+def _merge_logs(texts_names: list) -> tuple:
+    """재시작으로 갈린 로그 [(텍스트, 원본 파일 이름)] → (병합 텍스트, info). 병합 불가면 MergeError.
+    전환 보정 초는 영상 링크가 쓰는 값과 같게(맵 → resolve_map_type → ROUND_TRANSITION_DRIFT_SEC, 맵을 모르면 로그 모드)."""
+    mp, mode = peek_map_mode(texts_names[0][0])
+    drift = ROUND_TRANSITION_DRIFT_SEC.get(resolve_map_type(mp or ""), ROUND_TRANSITION_DRIFT_SEC.get(mode or "", 0))
+    return merge_restart_logs(texts_names, drift_sec=drift)
+
+
+def _merge_http_error(e: MergeError) -> HTTPException:
+    """병합 불가 → 422. detail = {code, params} (프론트가 code 로 문구를 고른다)."""
+    return HTTPException(status_code=422, detail=e.to_detail())
+
+
+async def _read_upload_logs(file: UploadFile, file2) -> tuple:
+    """업로드 파일 1~2개 → (파서에 넘길 텍스트, cp949 대체 여부, 병합 info|None, 원본 바이트 [정렬 순서]).
+    2개면 파일 시각 순으로 정렬·병합(스레드풀). 병합 불가는 422 — 디스크·DB 를 건드리기 전에 끝난다."""
+    content = await file.read()
+    text, enc_fallback = _decode_log_bytes(content)
+    if file2 is None:
+        return text, enc_fallback, None, []
+    content2 = await file2.read()
+    text2, enc2 = _decode_log_bytes(content2)
+    try:
+        merged, info = await run_in_threadpool(
+            _merge_logs, [(text, file.filename or ""), (text2, file2.filename or "")])
+    except MergeError as e:
+        raise _merge_http_error(e)
+    raw_by_sha = {hashlib.sha256(t.encode("utf-8")).hexdigest(): raw for t, raw in ((text, content), (text2, content2))}
+    raws = [raw_by_sha[p["sha256"]] for p in info["parts"]]
+    return merged, enc_fallback or enc2, info, raws
+
+
 # 가정: 매치는 등록으로 이미 존재. 원문 로그·DB 는 커밋 성공 시에만 함께 바뀌고, 교환 매치는 원본 순서로 파싱.
 @router.post("/api/matches/upload")
 async def upload_match_log(scrim_id: str = Form(...), match_index: int = Form(...), file: UploadFile = File(...),
-                           dry_run: str = Form(None), adopt: str = Form(None)):
+                           dry_run: str = Form(None), adopt: str = Form(None), file2: UploadFile = File(None)):
     """로그 업로드/교체. dry_run='1' 이면 파싱만 하고 저장 없이 수기값과의 차이(diff)를 돌려준다.
+    file2: 재시작으로 갈린 같은 맵의 다른 로그(선택). 있으면 두 로그를 한 매치 로그로 이어 붙여(parsers/log_merge) 파싱하고,
+      원본 2개({id}_{n}.part1/2.txt)와 병합본({id}_{n}.txt)을 함께 보관한다. 병합 불가 = 422 {code, params}.
     adopt: 수기(source='manual') 매치에 로그를 붙일 때 차이 처리 방식 —
       'parsed'(기본) = 맵·승자·스코어 전부 파싱값 채택,
       'keep'   = 맵은 수기값 유지, 파싱 winner/score는 컬럼에 저장하고 수기 winner를 winner_override로 이동(원본 보존 규칙과 일관)."""
@@ -599,18 +638,24 @@ async def upload_match_log(scrim_id: str = Form(...), match_index: int = Form(..
     if _exists is None:
         raise HTTPException(status_code=404, detail="Match not found")
 
-    content = await file.read()
-    log_text, enc_fallback = _decode_log_bytes(content)
+    log_text, enc_fallback, merge_info, part_raws = await _read_upload_logs(file, file2)
 
     is_dry = (dry_run or "").strip() in ("1", "true", "yes")
     # 원문 로그는 DB 커밋이 성공한 뒤에만 교체한다 — 먼저 같은 폴더 임시 파일에 쓰고 커밋 후 os.replace.
     # (예전: 파싱·DB 전에 덮어써 실패 시 디스크는 새 로그·DB 는 옛 결과 → 다음 rebuild 가 새 로그를 재파싱)
     log_path = f"{ROW_DATA_DIR}/{scrim_id}_{match_index}.txt"
     log_tmp = None
+    part_tmps = []   # [(임시 파일, 최종 경로)] — 병합 원본(업로드 바이트 그대로)
     if not is_dry:
         fd, log_tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(log_path)), suffix=".tmp")
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(log_text)
+        for k, raw in enumerate(part_raws, start=1):
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(log_path)), suffix=".tmp")
+            with os.fdopen(fd, "wb") as f:
+                f.write(raw)
+            part_tmps.append((tmp, f"{ROW_DATA_DIR}/{log_part_name(scrim_id, match_index, k)}"))
+    merge_summary = summary_for_db(merge_info) if merge_info else None
 
     try:
         from sqlalchemy.orm import selectinload as _sil
@@ -657,6 +702,8 @@ async def upload_match_log(scrim_id: str = Form(...), match_index: int = Form(..
                 if (p1, p2) != (db_match.score_t1 or 0, db_match.score_t2 or 0):
                     diff["score"] = {"manual": f"{db_match.score_t1 or 0}:{db_match.score_t2 or 0}",
                                      "parsed": f"{p1}:{p2}"}
+            if merge_summary:
+                pre_resp["merge"] = merge_summary
             if is_dry:
                 # 파싱만 — DB·파일 무변경. 프론트가 diff를 보여주고 adopt를 정해 재호출한다.
                 return {"status": "dry_run", "source": prev_source, "diff": diff, **pre_resp}
@@ -684,6 +731,7 @@ async def upload_match_log(scrim_id: str = Form(...), match_index: int = Form(..
             db_match.winner_source = derive_winner_source(db_match)
 
             db_match.game_setup_sec = game_setup_sec  # _parse_upload_log 에서 추출
+            db_match.log_merge = json.dumps(merge_summary, ensure_ascii=False) if merge_summary else None
 
             await db.execute(sa_delete(DBEvent).where(DBEvent.match_id == match_id_val))
             await db.execute(sa_delete(DBPlayerStat).where(DBPlayerStat.match_id == match_id_val))
@@ -750,6 +798,16 @@ async def upload_match_log(scrim_id: str = Form(...), match_index: int = Form(..
             try:
                 os.replace(log_tmp, log_path)
                 log_tmp = None
+                new_parts = set()
+                while part_tmps:
+                    tmp, dst = part_tmps[0]
+                    os.replace(tmp, dst)
+                    part_tmps.pop(0)
+                    new_parts.add(dst)
+                # 이전 업로드의 병합 원본 중 이번에 쓰지 않은 것(병합 → 단일 교체 등)은 지운다
+                for _i, _k, old in list_log_part_files(ROW_DATA_DIR, scrim_id, match_index):
+                    if old not in new_parts:
+                        os.remove(old)
             except OSError as e:   # DB 는 커밋됨 — 원문(rebuild 소스)만 옛 것. 500 대신 경고(임시 파일은 finally 가 지움)
                 tprint(f"[DB] upload log sync failed: {scrim_id} #{match_index}: {e}")
                 log_ok = False
@@ -764,6 +822,10 @@ async def upload_match_log(scrim_id: str = Form(...), match_index: int = Form(..
                 "winner_detail": target_match.get("winner_detail"),
                 "precheck": {"warning_count": pre["warning_count"],
                              "codes": sorted(pre["counts"]["by_code"])},
+                # 재시작 병합 기록(rebuild 가 원본으로 다시 병합). 단일 로그 업로드면 지운다(None).
+                "log_merge": {**merge_info, "files": [log_part_name(scrim_id, match_index, k)
+                                                      for k in range(1, len(merge_info["parts"]) + 1)]}
+                             if merge_info else None,
             })
             resp = {"status": "success", "diff": diff, **pre_resp}
             if not meta_ok:
@@ -777,9 +839,10 @@ async def upload_match_log(scrim_id: str = Form(...), match_index: int = Form(..
         tprint(f"[DB] upload_match_log failed: {e}")
         raise HTTPException(status_code=500, detail="DB error")
     finally:
-        if log_tmp:   # 커밋 전에 끝남(404·파싱·DB 오류·dry_run 아님) — 기존 원문 로그는 그대로
-            try: os.unlink(log_tmp)
-            except OSError: pass
+        for tmp in [log_tmp, *(t for t, _d in part_tmps)]:   # 커밋 전에 끝남(404·파싱·DB 오류) — 기존 원문 로그는 그대로
+            if tmp:
+                try: os.unlink(tmp)
+                except OSError: pass
 
 
 def _parse_upload_log(log_text: str, enc_fallback: bool, c_t1: str, c_t2: str,
@@ -825,14 +888,21 @@ def _first_match_start_labels(log_text: str):
     return t1, t2
 
 
-@router.post("/api/logs/roster", response_model=RosterResponse)
-async def extract_log_roster(file: UploadFile = File(...)):
+# exclude_unset: merge 는 병합했을 때만 싣는다(로그 1개 응답은 예전과 같은 모양). 경고 dict 는 키를 모두 채워 보내므로 영향 없음.
+@router.post("/api/logs/roster", response_model=RosterResponse, response_model_exclude_unset=True)
+async def extract_log_roster(file: UploadFile = File(...), file2: UploadFile = File(None)):
     """등록 전 로그 1개의 팀별 선수·영웅 명단(등록 모달 "우리 팀" 선택용). DB·파일 쓰기 없음.
+    file2(재시작으로 갈린 같은 맵의 다른 로그)가 있으면 업로드와 같이 병합한 로그의 명단 + merge 요약.
+    병합 불가는 422 {code, params} — 첨부 단계에서 등록을 막는 데 쓴다.
 
     파서는 upload 와 같은 인자(custom_t1/custom_t2)로 호출하되 팀명은 임시값을 넘기고,
     응답 label 은 원시 라벨로 되돌린다. slot 1 = 첫 match_start 의 첫 팀 = 등록 시 team1_name 자리.
     선수 기록이 하나도 없으면(빈 파일·로그 아님) 422.
     """
+    if file2 is not None:
+        log_text, enc_fallback, info, _raws = await _read_upload_logs(file, file2)
+        res = await run_in_threadpool(_extract_roster_from_text, log_text, enc_fallback)
+        return {**res, "merge": summary_for_db(info)}
     content = await file.read()
     # 디코딩·사전 검사·파싱·명단 조립은 CPU 작업 — 스레드풀에서 돌려 이벤트 루프(다른 요청)를 막지 않는다.
     return await run_in_threadpool(_extract_roster_from_bytes, content)
@@ -840,7 +910,10 @@ async def extract_log_roster(file: UploadFile = File(...)):
 
 def _extract_roster_from_bytes(content: bytes) -> dict:
     """extract_log_roster 본문(동기). HTTPException 은 그대로 호출자에게 전달된다."""
-    log_text, enc_fallback = _decode_log_bytes(content)
+    return _extract_roster_from_text(*_decode_log_bytes(content))
+
+
+def _extract_roster_from_text(log_text: str, enc_fallback: bool) -> dict:
     pre = precheck_log_text(log_text, encoding_fallback=enc_fallback)
     warnings = list(pre["warnings"])
     warning_count = pre["warning_count"]
@@ -1020,6 +1093,7 @@ async def _rebuild_database_locked(job_id: "str | None" = None, set_phase=lambda
         _remove_rebuild_tmp(tmp_path)
         raise HTTPException(status_code=500, detail="DB rebuild failed")
 
+    merge_rewritten = _apply_merge_rewrites(new_scrims)   # DB 교체가 끝난 뒤에만 원문 쪽을 바꾼다
     start_backfill(force=True)  # 스킬 저장소도 재파싱한 매치 단위로 교체(백그라운드, 응답을 기다리게 하지 않음)
     _invalidate_response_cache()
     return {
@@ -1027,6 +1101,7 @@ async def _rebuild_database_locked(job_id: "str | None" = None, set_phase=lambda
         "backup_created": backup_path,
         **totals,
         "parse_errors": parse_errors,
+        "merge_rewritten": merge_rewritten,
     }
 
 
@@ -1056,6 +1131,14 @@ def _parse_rebuild_sources():
                 with open(log_path, "r", encoding="utf-8") as lf:
                     log_text = lf.read()
                 target_match = next((m for m in scrim_obj.get("matches", []) if m.get("match_index") == match_index), None)
+                if target_match and target_match.get("log_merge"):
+                    # 재시작 병합 매치: 원본으로 다시 병합(결과가 저장본과 다르면 교체 성공 뒤 병합본·meta 갱신)
+                    log_text, new_rec, err = _rebuild_merged_text(scrim_id, match_index, target_match["log_merge"], log_text)
+                    if err:
+                        parse_errors.append(f"{os.path.basename(log_path)}: {err}")
+                    if new_rec:
+                        target_match["log_merge"] = new_rec
+                        target_match["_merge_rewrite"] = log_text
                 if target_match:
                     offset_save = target_match.get("video_offset", 0)
                     pauses_save = target_match.get("pauses", [])
@@ -1090,6 +1173,60 @@ def _parse_rebuild_sources():
 
     tprint(f"[REBUILD] 파싱 완료: {len(new_scrims)} scrims. DB 재구축 시작...")
     return new_scrims, parse_errors
+
+
+def _rebuild_merged_text(scrim_id: str, match_index: int, rec: dict, stored_text: str):
+    """meta log_merge 기록 → (파싱할 텍스트, 바뀐 기록|None, 오류 문구|None).
+    원본 파일이 있고 sha 가 기록과 같으면 기록된 파일 이름·drift_sec 로 다시 병합한다(같은 입력 → 같은 결과).
+    결과가 저장된 병합본과 같으면 바뀐 기록 None. 다르면(병합 규칙이 바뀐 경우) 새 결과와 새 기록.
+    원본이 없거나 바뀌었으면 저장된 병합본 그대로(오류 문구로 알림)."""
+    files = rec.get("files") or []
+    parts = rec.get("parts") or []
+    if not files or len(files) != len(parts):
+        return stored_text, None, "merge record invalid"
+    texts = []
+    for k, (fname, p) in enumerate(zip(files, parts), start=1):
+        if fname != log_part_name(scrim_id, match_index, k):   # meta 값을 경로에 쓰기 전 규칙 확인
+            return stored_text, None, "merge record invalid"
+        try:
+            with open(f"{ROW_DATA_DIR}/{fname}", "rb") as f:
+                text, _enc = _decode_log_bytes(f.read())
+        except OSError:
+            return stored_text, None, f"merge source missing ({fname})"
+        if hashlib.sha256(text.encode("utf-8")).hexdigest() != p.get("sha256"):
+            return stored_text, None, f"merge source changed ({fname})"
+        texts.append((text, p.get("name") or ""))
+    try:
+        merged, info = merge_restart_logs(texts, drift_sec=rec.get("drift_sec", 0))
+    except MergeError as e:
+        return stored_text, None, f"merge failed ({e.code})"
+    if merged == stored_text:
+        return stored_text, None, None
+    return merged, {**info, "files": files}, None
+
+
+def _apply_merge_rewrites(new_scrims: list) -> list:
+    """rebuild 교체 성공 뒤: 다시 병합한 결과가 저장본과 달랐던 매치의 병합본·meta 기록을 새 결과로 바꾼다. 반환 '{세션} #{n}' 목록."""
+    done = []
+    for scrim_obj in new_scrims:
+        sid = scrim_obj["id"]
+        for m in scrim_obj.get("matches", []):
+            text = m.pop("_merge_rewrite", None)
+            if text is None:
+                continue
+            idx = m.get("match_index")
+            path = f"{ROW_DATA_DIR}/{sid}_{idx}.txt"
+            try:
+                fd, tmp = tempfile.mkstemp(dir=os.path.dirname(os.path.abspath(path)), suffix=".tmp")
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.write(text)
+                os.replace(tmp, path)
+                _meta_sync(sid, "rebuild merge", _update_match_fields_in_meta, sid, m.get("id"), {"log_merge": m["log_merge"]})
+                done.append(f"{sid} #{idx}")
+                tprint(f"[REBUILD] 병합본 갱신: {sid} #{idx}")
+            except OSError as e:
+                tprint(f"[REBUILD] 병합본 갱신 실패: {sid} #{idx}: {type(e).__name__}")
+    return done
 
 
 async def _rebuild_into(session_factory, new_scrims: list) -> dict:
@@ -1147,6 +1284,7 @@ async def _rebuild_into(session_factory, new_scrims: list) -> dict:
                     video_start_sec=m.get("video_start_sec"),
                     video_end_sec=m.get("video_end_sec"),
                     game_setup_sec=m.get("game_setup_sec"),
+                    log_merge=json.dumps(summary_for_db(m["log_merge"]), ensure_ascii=False) if m.get("log_merge") else None,
                     duration_sec=m.get("timeline", {}).get("duration_sec", 0),
                     total_final_blows_t1=m.get("total_final_blows_t1", 0),
                     total_final_blows_t2=m.get("total_final_blows_t2", 0),
