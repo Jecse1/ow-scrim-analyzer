@@ -9,6 +9,8 @@ import { getMapDisplayName } from "./gameData";
 import { BASE_TEAM } from "./config";
 import WinnerOverrideControl from "./WinnerOverrideControl";
 import { precheckLine } from "./utils/precheckText";
+import { segmentPauses } from "./utils/videoLink";
+import { errorDetailText, mergeBadgeText, mergeBadgeTitle, pickLogFiles } from "./utils/logMerge";
 import { isTournament } from "./utils/sessionRecord";
 import { isSafeVideoUrl } from "./utils/videoLink";
 
@@ -78,6 +80,7 @@ export default function ScrimDetail({ scrimId, onSelectMatch, onBack, onGoOveral
       setDeltaInfo({
         matchId: editMatch.id, drift, rows, perTransStr: String(drift),
         videoOffset: md.video_offset || 0, gameSetupSec: md.game_setup_sec, pauses: md.pauses || [],
+        logSegments: md.log_segments, logMerge: md.log_merge || null,
       });
     }).catch(() => { if (alive) setDeltaInfo({ matchId: editMatch.id, error: true }); });
     return () => { alive = false; };
@@ -95,7 +98,10 @@ export default function ScrimDetail({ scrimId, onSelectMatch, onBack, onGoOveral
     const base = di.gameSetupSec != null
       ? di.videoOffset + (row.ref.ts - di.gameSetupSec)
       : di.videoOffset + row.ref.ts;
-    const pauseBefore = (di.pauses || [])
+    // 재시작 병합 매치는 기준 장면이 속한 로그 구간의 퍼즈만(buildVideoLink 와 같은 규칙)
+    const segPauses = segmentPauses(di.pauses || [], row.ref.ts,
+      { video_offset: di.videoOffset, game_setup_sec: di.gameSetupSec, log_segments: di.logSegments });
+    const pauseBefore = segPauses
       .filter(p => p.start_sec <= videoSec)
       .reduce((a, p) => a + (p.end_sec - p.start_sec), 0);
     updDeltaRow(row.round_number, { valueStr: String(Math.round(videoSec - base - pauseBefore)) });
@@ -185,8 +191,9 @@ export default function ScrimDetail({ scrimId, onSelectMatch, onBack, onGoOveral
     } finally { setBusy(false); }
   };
 
-  // 로그 추가/교체: 경고 → dry_run 파싱 → (수기값과 차이 시) 채택 선택 → 실제 업로드
-  const uploadLog = async (m, file) => {
+  // 로그 추가/교체: 경고 → dry_run 파싱 → (수기값과 차이 시) 채택 선택 → 실제 업로드.
+  // file2 = 재시작으로 갈린 같은 맵의 다른 로그(선택) — 서버가 이어 붙인다
+  const uploadLog = async (m, file, file2 = null) => {
     if (!file) return;
     if (!window.confirm(t.sdReplaceWarn)) return;
     setBusy(true);
@@ -196,6 +203,7 @@ export default function ScrimDetail({ scrimId, onSelectMatch, onBack, onGoOveral
         f.append("scrim_id", scrimId);
         f.append("match_index", m.match_index);
         f.append("file", file);
+        if (file2) f.append("file2", file2);
         Object.entries(extra).forEach(([k, v]) => f.append(k, v));
         return f;
       };
@@ -213,7 +221,7 @@ export default function ScrimDetail({ scrimId, onSelectMatch, onBack, onGoOveral
       alert(t.sdUploadDone + precheckLine(res.data, t));
       await fetchScrim();
     } catch (err) {
-      alert(t.sdEditFail + (err.response?.data?.detail || err.message));
+      alert(t.sdEditFail + errorDetailText(err, t));
     } finally { setBusy(false); }
   };
 
@@ -490,6 +498,9 @@ export default function ScrimDetail({ scrimId, onSelectMatch, onBack, onGoOveral
                       {m.source === "manual" && (
                         <span style={{ marginLeft: 8, fontSize: 11, fontWeight: 700, color: theme.warning, border: `1px solid ${theme.warning}`, borderRadius: 6, padding: "1px 7px", verticalAlign: "1px" }}>{t.sdManualBadge}</span>
                       )}
+                      {m.log_merge && (
+                        <span title={mergeBadgeTitle(m.log_merge, t)} style={{ marginLeft: 8, fontSize: 11, fontWeight: 700, color: theme.textSub, border: `1px solid ${theme.borderHighlight}`, borderRadius: 6, padding: "1px 7px", verticalAlign: "1px" }}>{mergeBadgeText(m.log_merge, t)}</span>
+                      )}
                     </div>
                     <div style={{ color: theme.textSub, fontSize: 13, marginBottom: 6 }}>
                       {t.sdResult}: {m.source === "manual"
@@ -506,9 +517,14 @@ export default function ScrimDetail({ scrimId, onSelectMatch, onBack, onGoOveral
                 {!isSelectMode && (
                   <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
                     {/* 로그 추가(수기) / 교체(로그) — 파일 선택 즉시 경고→dry_run→업로드 흐름 */}
-                    <input type="file" accept=".txt" id={`logfile-${m.id}`} style={{ display: "none" }}
+                    {/* 1~2개 — 재시작으로 갈린 로그는 2개를 함께 고른다(3개 이상 거부) */}
+                    <input type="file" accept=".txt" multiple id={`logfile-${m.id}`} style={{ display: "none" }}
                       onClick={e => e.stopPropagation()}
-                      onChange={e => { const f = e.target.files[0]; e.target.value = ""; uploadLog(m, f); }} />
+                      onChange={e => {
+                        const pair = pickLogFiles(e.target.files); e.target.value = "";
+                        if (!pair) { alert(`${t.lmErrPrefix}: ${t.lmErrTooMany}`); return; }
+                        uploadLog(m, pair[0], pair[1]);
+                      }} />
                     <label htmlFor={`logfile-${m.id}`} onClick={e => e.stopPropagation()}
                       style={{ background: theme.surfaceHighlight, border: `1px solid ${theme.borderHighlight}`, color: theme.text, padding: "8px 10px", borderRadius: 10, cursor: "pointer", fontWeight: 700, fontSize: 12, display: "inline-flex", gap: 6, alignItems: "center", opacity: busy ? 0.5 : 1 }}>
                       <Upload size={13} /> {m.source === "manual" ? t.sdAddLog : t.sdReplaceLog}
@@ -639,6 +655,9 @@ export default function ScrimDetail({ scrimId, onSelectMatch, onBack, onGoOveral
                       {/* 라운드별 VOD 보정 — 라운드 종료 연출 타이머 정지 보정 */}
                       <div style={{ flexBasis: "100%", border: `1px solid ${theme.border}`, borderRadius: 10, padding: 12 }}>
                         <div style={{ fontSize: 12, fontWeight: 800, marginBottom: 8 }}>{t.sdRoundDelta}</div>
+                        {deltaInfo?.logMerge && (
+                          <div style={{ fontSize: 12, color: theme.textSub, marginBottom: 8 }}>{t.lmDeltaHint.replace("{drift}", String(deltaInfo.drift))}</div>
+                        )}
                         {deltaInfo?.error && <div style={{ fontSize: 12, color: theme.danger }}>{t.sdDeltaLoadFail}</div>}
                         {!deltaInfo && <div style={{ fontSize: 12, color: theme.textSub }}>{t.loading}</div>}
                         {deltaInfo && !deltaInfo.error && (

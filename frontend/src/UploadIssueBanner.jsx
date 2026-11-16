@@ -3,12 +3,13 @@ import { AlertCircle, CheckCircle2, RefreshCw, RotateCcw, X } from "lucide-react
 import { useTheme } from "./ThemeContext";
 import { useLanguage } from "./LanguageContext";
 import { formatFailReason } from "./utils/registerFlow";
+import { pickLogFiles } from "./utils/logMerge";
 
 // 등록 후 업로드 결과 배너. 화면 아래 고정 — 모달을 닫고 다른 화면으로 옮겨도 닫기 전까지 남는다.
 // issue: { kind: 'cancelled'|'partial'|'resolved', scrimId, scrimName, failed: [{ index, map, reason }],
 //          deleted?, busy?, notify? } | null
 //      | { kind: 'slow' } — 통계 요청이 504·네트워크 오류로 실패(utils/apiCache onLoadError). 다시 불러오기 버튼만 있다.
-// onRetry(index, file): 실패 매치의 파일을 다시 골랐을 때(App 이 그 매치만 다시 올린다)
+// onRetry(index, file, file2): 실패 매치의 파일을 다시 골랐을 때(App 이 그 매치만 다시 올린다). file2 = 재시작 로그(선택)
 // onReload(): 'slow' 의 다시 불러오기 버튼(App 이 지금 화면을 다시 마운트)
 const UploadIssueBanner = ({ issue, onRetry, onReload, onDismiss }) => {
   const { theme } = useTheme();
@@ -68,8 +69,13 @@ const UploadIssueBanner = ({ issue, onRetry, onReload, onDismiss }) => {
                       cursor: issue.busy ? "not-allowed" : "pointer", opacity: issue.busy && issue.busy !== f.index ? 0.5 : 1,
                     }}>
                       <RotateCcw size={13} /> {issue.busy === f.index ? t.ubRetrying : t.ubRetry}
-                      <input type="file" accept=".txt" disabled={!!issue.busy} style={{ display: "none" }}
-                        onChange={(e) => { const file = e.target.files[0]; e.target.value = ""; if (file) onRetry(f.index, file); }} />
+                      {/* 1~2개(재시작으로 갈린 로그면 2개를 함께) — 3개 이상은 거부 */}
+                      <input type="file" accept=".txt" multiple disabled={!!issue.busy} style={{ display: "none" }}
+                        onChange={(e) => {
+                          const pair = pickLogFiles(e.target.files); e.target.value = "";
+                          if (!pair) { alert(`${t.lmErrPrefix}: ${t.lmErrTooMany}`); return; }
+                          if (pair[0]) onRetry(f.index, pair[0], pair[1]);
+                        }} />
                     </label>
                   )}
                 </li>

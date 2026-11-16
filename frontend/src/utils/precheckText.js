@@ -2,6 +2,8 @@
 // alert/confirm 용 줄로 만든다. 둘 다 없으면 "" — 호출부는 그대로 문자열에 이어 붙이면 된다.
 // 예: "\n경고 3건: bad_number×2, no_match_end×1\n승자 미확정(승패 보정 필요): 밀기 맵 — …"
 
+import { mergeSummaryLines } from "./logMerge";
+
 // 판정 경로 코드(services/winner_source.WINNER_PATHS) → i18n 키. 코드 자체는 화면에 노출하지 않는다.
 const UD_REASON_KEYS = {
   undetermined_push: "pcUdPush",
@@ -23,5 +25,7 @@ export function precheckLine(data, t) {
   }
   const ud = data?.undetermined_reason;
   if (ud) line += `\n${t.pcUdPrefix}: ${t[UD_REASON_KEYS[ud]] || t.pcUdOther}`;
+  // 재시작 로그 병합(file2) — 이은 위치·라벨 보정·선수 구성 변경 경고
+  for (const l of mergeSummaryLines(data?.merge, t)) line += `\n${l}`;
   return line;
 }

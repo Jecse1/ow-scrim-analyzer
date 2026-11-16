@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import axios from 'axios';
 import { X, Upload, Plus, Trash2, Calendar, Youtube, Map, Clock, PauseCircle, AlertCircle, Users, PlayCircle, Trophy } from 'lucide-react';
 // [중요] ThemeContext, LanguageContext 적용
@@ -6,6 +6,7 @@ import { useTheme } from "./ThemeContext";
 import { useLanguage } from "./LanguageContext";
 import { useIsMobile } from "./utils/responsive";
 import { snapshotFile, submitBlockers, hasBlockers } from "./utils/registerFlow";
+import { isMergeError, mergeErrorText, mergeSummaryLines, pickLogFiles } from "./utils/logMerge";
 
 const HOURS = Array.from({ length: 24 }, (_, i) => i.toString().padStart(2, '0'));
 
@@ -18,7 +19,8 @@ const localTodayStr = () => {
 // 매치 1개 초기값. 1팀명·2팀명은 자유 입력 — 로그 매치는 1팀명 = 로그 첫 match_start 의 첫 팀(roster slot 1) 자리.
 // winner·winner_override 는 't1' | 't2' | 'Draw' | '' 로 들고 있다가 App 이 팀명으로 바꾼다
 // (팀명을 나중에 고쳐도 선택이 어긋나지 않게).
-// roster: POST /api/logs/roster 상태 { status: 'loading'|'ok'|'error', file, data?, error? } | null
+// roster: POST /api/logs/roster 상태 { status: 'loading'|'ok'|'error', file, file2, data?, error?, merge? } | null
+//   file2 = 재시작으로 갈린 같은 맵의 다른 로그(scrimData.files2[i]) — 있으면 서버가 병합한 명단·merge 요약을 돌려준다.
 let _uidSeq = 0;
 const blankMatch = (team1Name = '', team2Name = '') => ({
   uid: ++_uidSeq,
@@ -40,16 +42,19 @@ const ScrimModal = ({ isOpen, onClose, onSubmit }) => {
     startHour: '20',
     endHour: '22',
     matches: [blankMatch()],
-    files: []
+    files: [],
+    files2: []   // 재시작 로그(선택) — files 와 같은 인덱스
   });
 
   const [step, setStep] = useState(1);
   const [scrimData, setScrimData] = useState(initialScrimData);
+  const dataRef = useRef(scrimData);   // 파일 복사(await) 뒤 최신 상태를 읽기 위해
+  dataRef.current = scrimData;
 
   const isDirty =
     scrimData.scrimName !== '' ||
     scrimData.matches.some(m => m.map_name !== '' || m.videoUrl !== '' || m.start_time !== '' || m.end_time !== '' || m.team1Name !== '' || m.team2Name !== '') ||
-    scrimData.files.some(Boolean);
+    scrimData.files.some(Boolean) || (scrimData.files2 || []).some(Boolean);
 
   const handleClose = () => {
     if (isDirty) {
@@ -169,7 +174,8 @@ const ScrimModal = ({ isOpen, onClose, onSubmit }) => {
       ...prev,
       // 1팀명·2팀명은 앞 매치 값을 이어받는다(같은 상대와 여러 맵 — 바꿀 수 있음)
       matches: [...prev.matches, blankMatch(prev.matches[prev.matches.length - 1]?.team1Name || '', prev.matches[prev.matches.length - 1]?.team2Name || '')],
-      files: [...prev.files, null]
+      files: [...prev.files, null],
+      files2: [...(prev.files2 || []), null]
     }));
   };
 
@@ -180,26 +186,32 @@ const ScrimModal = ({ isOpen, onClose, onSubmit }) => {
       matches: prev.matches.map((m, i) => i !== index ? m : (source === 'manual'
         ? { ...m, source, roster: null, winner_override: '' }
         : { ...m, source })),
-      files: source === 'manual' ? prev.files.map((f, i) => (i === index ? null : f)) : prev.files
+      files: source === 'manual' ? prev.files.map((f, i) => (i === index ? null : f)) : prev.files,
+      files2: source === 'manual' ? (prev.files2 || []).map((f, i) => (i === index ? null : f)) : prev.files2
     }));
   };
 
   // 파일 선택 직후 서버에서 명단을 읽는다(DB·파일 쓰기 없음). 응답이 늦게 와도 그 매치의 현재 파일과
   // 같을 때만 반영(uid·file 대조 — 그 사이 매치 삭제·파일 재선택 대비).
-  const fetchRoster = async (uid, file) => {
+  const fetchRoster = async (uid, file, file2 = null) => {
     const apply = (fn) => setScrimData(prev => {
       const i = prev.matches.findIndex(m => m.uid === uid);
-      if (i < 0 || prev.matches[i].roster?.file !== file) return prev;
+      const r = i < 0 ? null : prev.matches[i].roster;
+      if (!r || r.file !== file || (r.file2 || null) !== file2) return prev;
       return { ...prev, matches: prev.matches.map((m, j) => j === i ? fn(m) : m) };
     });
     try {
       const formData = new FormData();
       formData.append('file', file);
+      if (file2) formData.append('file2', file2);
       const res = await axios.post('/api/logs/roster', formData, { headers: { 'Content-Type': 'multipart/form-data' } });
-      apply(m => ({ ...m, roster: { status: 'ok', file, data: res.data } }));
+      apply(m => ({ ...m, roster: { status: 'ok', file, file2, data: res.data } }));
     } catch (err) {
       const detail = err.response?.data?.detail;
-      apply(m => ({ ...m, roster: { status: 'error', file, error: typeof detail === 'string' ? detail : err.message } }));
+      // 병합 불가(422 {code, params})는 명단 오류가 아니라 병합 사유로 보여 준다 — 등록은 같은 경로(rosterError)로 막힌다
+      const merge = isMergeError(detail);
+      apply(m => ({ ...m, roster: { status: 'error', file, file2, merge,
+        error: merge ? mergeErrorText(detail, t) : typeof detail === 'string' ? detail : err.message } }));
     }
   };
 
@@ -208,33 +220,58 @@ const ScrimModal = ({ isOpen, onClose, onSubmit }) => {
     setScrimData(prev => ({
         ...prev,
         matches: prev.matches.filter((_, i) => i !== index),
-        files: prev.files.filter((_, i) => i !== index)
+        files: prev.files.filter((_, i) => i !== index),
+        files2: (prev.files2 || []).filter((_, i) => i !== index)
     }));
   };
 
   // 파일을 고르면 바로 내용을 메모리로 복사(snapshotFile)하고, 명단 읽기·업로드에는 그 사본을 쓴다
-  // (첨부 뒤 디스크 파일이 바뀌어도 업로드가 막히지 않게). 복사가 끝나기 전에 매치가 지워졌거나
-  // 다른 파일을 골랐으면 늦게 끝난 결과는 버린다(uid·roster.file 대조).
-  const handleFileChange = async (index, file) => {
+  // (첨부 뒤 디스크 파일이 바뀌어도 업로드가 막히지 않게). 복사가 끝나기 전에 매치가 지워졌으면 버리고,
+  // 다른 파일을 또 골랐으면 늦게 끝난 명단 결과는 fetchRoster 의 file·file2 대조로 버린다.
+  // picks = { 1?: File|null, 2?: File|null } — 1 = 첫 로그 칸, 2 = 재시작 로그 칸. 없는 칸은 그대로 둔다.
+  const handleFileChange = async (index, picks) => {
     const uid = scrimData.matches[index].uid;
-    const setFor = (expectFile, nextFile, roster) => setScrimData(prev => {
-      const i = prev.matches.findIndex(m => m.uid === uid);
-      if (i < 0 || (expectFile && prev.matches[i].roster?.file !== expectFile)) return prev;
-      const newFiles = [...prev.files];
-      newFiles[i] = nextFile;
-      return { ...prev, files: newFiles, matches: prev.matches.map((m, j) => j === i ? { ...m, roster } : m) };
-    });
-    if (!file) return setFor(null, null, null);
-    setFor(null, null, { status: 'loading', file });
-    let copy;
+    const copies = {};
     try {
-      copy = await snapshotFile(file);
+      for (const slot of [1, 2]) {
+        if (slot in picks) copies[slot] = picks[slot] ? await snapshotFile(picks[slot]) : null;
+      }
     } catch (err) {
       console.warn('[attach] log file read failed:', err?.name || err);
-      return setFor(file, null, { status: 'error', file, error: t.smFileChanged });
+      return setScrimData(prev => {
+        const i = prev.matches.findIndex(m => m.uid === uid);
+        if (i < 0) return prev;
+        const files = [...prev.files], files2 = [...(prev.files2 || [])];
+        if (1 in picks) files[i] = null;
+        if (2 in picks) files2[i] = null;
+        return { ...prev, files, files2, matches: prev.matches.map((m, j) => j === i
+          ? { ...m, roster: { status: 'error', file: null, file2: null, error: t.smFileChanged } } : m) };
+      });
     }
-    setFor(file, copy, { status: 'loading', file: copy });
-    fetchRoster(uid, copy);
+    const cur = dataRef.current;
+    const i = cur.matches.findIndex(m => m.uid === uid);
+    if (i < 0) return;
+    const f1 = 1 in copies ? copies[1] : (cur.files[i] || null);
+    const f2 = 2 in copies ? copies[2] : ((cur.files2 || [])[i] || null);
+    setScrimData(prev => {
+      const j = prev.matches.findIndex(m => m.uid === uid);
+      if (j < 0) return prev;
+      const files = [...prev.files], files2 = [...(prev.files2 || [])];
+      files[j] = f1;
+      files2[j] = f2;
+      const roster = f1 ? { status: 'loading', file: f1, file2: f2 } : null;
+      return { ...prev, files, files2, matches: prev.matches.map((m, k) => k === j ? { ...m, roster } : m) };
+    });
+    if (f1) fetchRoster(uid, f1, f2);
+  };
+
+  // 파일 선택 창 결과 → 칸 배정. 첫 칸에서 2개를 한꺼번에 고르면 두 칸을 함께 채운다. 3개 이상은 거부.
+  const handlePickLogs = (index, fileList, slot) => {
+    const pair = pickLogFiles(fileList);
+    if (!pair) { alert(`${t.lmErrPrefix}: ${t.lmErrTooMany}`); return; }
+    if (!pair[0]) return;
+    if (slot === 2) return handleFileChange(index, { 2: pair[0] });
+    return handleFileChange(index, pair[1] ? { 1: pair[0], 2: pair[1] } : { 1: pair[0] });
   };
 
   const overlayStyle = { position: 'fixed', inset: 0, backgroundColor: 'rgba(0, 0, 0, 0.75)', backdropFilter: 'blur(4px)', display: 'flex', justifyContent: 'center', alignItems: 'center', zIndex: 1000, padding: isMobile ? '8px' : '20px' };
@@ -286,14 +323,21 @@ const ScrimModal = ({ isOpen, onClose, onSubmit }) => {
       return (
         <div style={{ marginTop: '12px', padding: '12px', borderRadius: '10px', border: `1px solid ${theme.danger}`, color: theme.danger, fontSize: '13px', display: 'flex', gap: '6px', alignItems: 'flex-start' }}>
           <AlertCircle size={14} style={{ flexShrink: 0, marginTop: 2 }} />
-          <span>{t.smRosterError}{r.error ? ` (${r.error})` : ''}</span>
+          <span>{r.merge ? r.error : <>{t.smRosterError}{r.error ? ` (${r.error})` : ''}</>}</span>
         </div>
       );
     }
     const { warnings, warning_count } = r.data;
-    if (!(warning_count > 0)) return null;
+    const mergeLines = mergeSummaryLines(r.data.merge, t);
+    if (!(warning_count > 0) && mergeLines.length === 0) return null;
     return (
       <div style={{ marginTop: '12px' }}>
+          {mergeLines.length > 0 && (
+            <div style={{ fontSize: '13px', color: theme.textSub, marginBottom: '6px', display: 'flex', flexDirection: 'column', gap: '2px' }}>
+              {mergeLines.map((l, li) => <span key={li}>{l}</span>)}
+            </div>
+          )}
+          {warning_count > 0 && (
           <details style={{ fontSize: '12px', color: theme.warning }}>
             <summary style={{ cursor: 'pointer' }}>{t.smRosterWarnTpl.replace('{n}', warning_count)}</summary>
             <ul style={{ margin: '6px 0 0', paddingLeft: '18px', color: theme.textSub }}>
@@ -303,6 +347,7 @@ const ScrimModal = ({ isOpen, onClose, onSubmit }) => {
               {warning_count > warnings.length && <li>… +{warning_count - warnings.length}</li>}
             </ul>
           </details>
+          )}
       </div>
     );
   };
@@ -539,11 +584,24 @@ const ScrimModal = ({ isOpen, onClose, onSubmit }) => {
                   <div>
                     <label style={{ ...labelStyle, display: 'block', marginBottom: '12px' }}>{t.logFile}</label>
                     <div style={{ position: 'relative' }}>
-                        <input type="file" accept=".txt" id={`file-${match.uid}`} onChange={e => { handleFileChange(idx, e.target.files[0]); e.target.value = ''; }} style={{ display: 'none' }} />
+                        <input type="file" accept=".txt" multiple id={`file-${match.uid}`} onChange={e => { handlePickLogs(idx, e.target.files, 1); e.target.value = ''; }} style={{ display: 'none' }} />
                         <label htmlFor={`file-${match.uid}`} style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '10px', padding: '20px', border: `1px dashed ${theme.borderHighlight}`, borderRadius: '12px', cursor: 'pointer', color: scrimData.files[idx] ? theme.primary : theme.textSub, fontSize: '15px', transition: 'all 0.2s', backgroundColor: scrimData.files[idx] ? `${theme.primary}10` : 'transparent' }}>
                             <Upload size={20} /> {scrimData.files[idx] ? scrimData.files[idx].name : t.uploadLog}
                         </label>
                     </div>
+                    {/* 재시작 로그(선택): 첫 로그를 고른 뒤 두 번째 칸. 고른 순서는 상관없음(서버가 파일 시각 순으로 잇는다) */}
+                    {scrimData.files[idx] && (
+                      <div style={{ marginTop: '10px', display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', fontSize: '14px' }}>
+                        <input type="file" accept=".txt" id={`file2-${match.uid}`} onChange={e => { handlePickLogs(idx, e.target.files, 2); e.target.value = ''; }} style={{ display: 'none' }} />
+                        <label htmlFor={`file2-${match.uid}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', padding: '10px 14px', border: `1px dashed ${theme.borderHighlight}`, borderRadius: '10px', cursor: 'pointer', color: scrimData.files2?.[idx] ? theme.primary : theme.textSub }}>
+                          <Plus size={16} /> {scrimData.files2?.[idx] ? scrimData.files2[idx].name : t.lmAddSecond}
+                        </label>
+                        {scrimData.files2?.[idx] && (
+                          <button type="button" onClick={() => handleFileChange(idx, { 2: null })} style={{ background: 'transparent', border: `1px solid ${theme.borderHighlight}`, color: theme.textSub, borderRadius: '8px', padding: '6px 10px', cursor: 'pointer', fontSize: '13px' }}>{t.lmRemove}</button>
+                        )}
+                        {!scrimData.files2?.[idx] && <span style={{ fontSize: '12px', color: theme.textSub }}>{t.lmMultiHint}</span>}
+                      </div>
+                    )}
                     {renderRosterStatus(match)}
                   </div>
                   )}

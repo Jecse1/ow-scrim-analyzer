@@ -15,6 +15,7 @@ import NoVideoModal from "./NoVideoModal";
 import { computeFights } from './utils/fightAnalysis';
 import WinnerOverrideControl from "./WinnerOverrideControl";
 import { precheckLine } from "./utils/precheckText";
+import { errorDetailText, mergeBadgeText, mergeBadgeTitle, pickLogFiles } from "./utils/logMerge";
 
 // --- 색상 및 상수 ---
 const COLOR_TEAM1 = FIXED_COLORS.team1;
@@ -1673,7 +1674,7 @@ const MatchStats = ({ matchId, onBack, matchData: initialMatchData }) => {
     const vodUrl = hasVideo(md.video_url) && md.video_start_sec != null
       ? `${md.video_url.replace(/[?&]t=[^&]*/g, '')}${md.video_url.includes('?') ? '&' : '?'}t=${Math.max(0, Math.floor(md.video_start_sec))}`
       : (hasVideo(md.video_url) ? md.video_url : null);
-    const uploadManualLog = async (file) => {
+    const uploadManualLog = async (file, file2 = null) => {   // file2 = 재시작 로그(선택)
       if (!file) return;
       if (!window.confirm(t.sdReplaceWarn)) return;
       try {
@@ -1682,6 +1683,7 @@ const MatchStats = ({ matchId, onBack, matchData: initialMatchData }) => {
           f.append("scrim_id", md.session_id);
           f.append("match_index", md.match_index);
           f.append("file", file);
+          if (file2) f.append("file2", file2);
           Object.entries(extra).forEach(([k, v]) => f.append(k, v));
           return f;
         };
@@ -1696,7 +1698,7 @@ const MatchStats = ({ matchId, onBack, matchData: initialMatchData }) => {
         alert(t.sdUploadDone + precheckLine(res.data, t));
         refetchMatch();
       } catch (err) {
-        alert(t.sdEditFail + (err.response?.data?.detail || err.message));
+        alert(t.sdEditFail + errorDetailText(err, t));
       }
     };
     return (
@@ -1721,8 +1723,12 @@ const MatchStats = ({ matchId, onBack, matchData: initialMatchData }) => {
             {t.msNoLogNotice}
           </div>
           <div>
-            <input type="file" accept=".txt" id="manual-log-add" style={{ display: 'none' }}
-                   onChange={e => { const f = e.target.files[0]; e.target.value = ""; uploadManualLog(f); }} />
+            <input type="file" accept=".txt" multiple id="manual-log-add" style={{ display: 'none' }}
+                   onChange={e => {
+                     const pair = pickLogFiles(e.target.files); e.target.value = "";
+                     if (!pair) { alert(`${t.lmErrPrefix}: ${t.lmErrTooMany}`); return; }
+                     uploadManualLog(pair[0], pair[1]);
+                   }} />
             <label htmlFor="manual-log-add"
                    style={{ display: 'inline-flex', alignItems: 'center', gap: 8, background: theme.text, color: theme.bg, borderRadius: 10, padding: '12px 20px', cursor: 'pointer', fontWeight: 800 }}>
               <Upload size={16} /> {t.sdAddLog}
@@ -1742,6 +1748,12 @@ const MatchStats = ({ matchId, onBack, matchData: initialMatchData }) => {
       <button onClick={onBack} style={{ display: 'flex', alignItems: 'center', gap: '6px', background: 'none', border: 'none', color: theme.textSub, cursor: 'pointer', marginBottom: '24px', fontWeight:'600' }}><ChevronLeft size={16} /> {t.msBackToOverview}</button>
       <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap', marginBottom: '32px' }}>
         <h1 style={{ fontSize: '36px', fontWeight: '900', margin: 0, letterSpacing:'-0.5px' }}>{getMapDisplayName(fetchedMatchData.map_name)}</h1>
+        {fetchedMatchData.log_merge && (
+          <span title={mergeBadgeTitle(fetchedMatchData.log_merge, t)}
+                style={{ fontSize: '13px', fontWeight: 700, color: theme.textSub, border: `1px solid ${theme.borderHighlight}`, borderRadius: 8, padding: '3px 10px' }}>
+            {mergeBadgeText(fetchedMatchData.log_merge, t)}
+          </span>
+        )}
         <WinnerOverrideControl match={fetchedMatchData} onChanged={refetchMatch} />
       </div>
 

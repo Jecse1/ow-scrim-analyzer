@@ -361,12 +361,13 @@ function MainApp() {
     return parts.reduce((acc, v) => acc * 60 + v, 0);
   };
 
-  // 매치 1개 로그 업로드(등록·실패 매치 재시도 공용)
-  const uploadMatchLog = (scrimId, matchIndex, file) => {
+  // 매치 1개 로그 업로드(등록·실패 매치 재시도 공용). file2 = 재시작으로 갈린 같은 맵의 다른 로그(선택) — 서버가 이어 붙인다
+  const uploadMatchLog = (scrimId, matchIndex, file, file2 = null) => {
     const formData = new FormData();
     formData.append("scrim_id", scrimId);
     formData.append("match_index", matchIndex);
     formData.append("file", file);
+    if (file2) formData.append("file2", file2);
     return axios.post(`${API_BASE}/api/matches/upload`, formData, {
       headers: { "Content-Type": "multipart/form-data" },
     });
@@ -435,7 +436,7 @@ function MainApp() {
         const file = scrimData.files?.[i];
         if (!file || scrimData.matches[i]?.source === "manual") continue;
         try {
-          const res = await uploadMatchLog(newScrimId, i + 1, file);
+          const res = await uploadMatchLog(newScrimId, i + 1, file, scrimData.files2?.[i] || null);
           const w = precheckLine(res.data, t);
           // 경고·미확정 사유가 여러 줄이면 줄마다 매치 번호를 붙인다
           for (const l of w.split("\n").filter(Boolean)) warnText += `\n#${i + 1} ${l}`;
@@ -481,14 +482,15 @@ function MainApp() {
     } finally { setUploading(false); }
   };
 
-  // 배너의 "실패 매치 재시도": 고른 파일을 메모리로 복사해 그 매치만 다시 올린다. 남은 실패가 없으면 완료 신호 1회.
-  const retryFailedMatch = async (matchIndex, picked) => {
+  // 배너의 "실패 매치 재시도": 고른 파일(1~2개 — 2개면 재시작 로그 병합)을 메모리로 복사해 그 매치만 다시 올린다.
+  // 남은 실패가 없으면 완료 신호 1회.
+  const retryFailedMatch = async (matchIndex, picked, picked2 = null) => {
     const issue = uploadIssue;
     if (issue?.kind !== "partial" || issue.busy) return;
     setUploadIssue({ ...issue, busy: matchIndex });
     let reason = null;
     try {
-      await uploadMatchLog(issue.scrimId, matchIndex, await snapshotFile(picked));
+      await uploadMatchLog(issue.scrimId, matchIndex, await snapshotFile(picked), picked2 ? await snapshotFile(picked2) : null);
     } catch (err) {
       console.warn(`[upload] retry #${matchIndex} failed:`, err.response?.status ?? err.message);
       reason = uploadFailReason(err);

@@ -1,4 +1,5 @@
 // 스크림 등록(모달 → manual-register → 매치별 upload) 흐름의 순수 함수. 화면·네트워크와 분리해 vitest 로 검사한다.
+import { isMergeError, mergeErrorText } from "./logMerge";
 
 // 첨부한 로그 파일 내용을 메모리로 복사한 File. 브라우저는 업로드 직전에 디스크 파일을 다시 읽는데,
 // 첨부 뒤 같은 이름으로 다시 내려받는 등 파일이 바뀌면 요청을 보내지 않고 막는다(net::ERR_UPLOAD_FILE_CHANGED).
@@ -31,6 +32,8 @@ export function uploadFailReason(err) {
   if (err?.name === "NotReadableError" || msg.includes("ERR_UPLOAD_FILE_CHANGED")) return { code: "fileChanged" };
   if (err?.response) {
     const d = err.response.data?.detail;
+    // 재시작 로그 병합 불가(422 {code, params}) — 사유 문구로 보여 준다
+    if (isMergeError(d)) return { code: "merge", status: err.response.status, detail: d };
     return { code: "http", status: err.response.status, detail: typeof d === "string" ? d : d ? JSON.stringify(d) : "" };
   }
   return { code: "network", detail: msg };
@@ -38,6 +41,7 @@ export function uploadFailReason(err) {
 
 export function formatFailReason(r, t) {
   if (r?.code === "fileChanged") return t.smFileChanged;
+  if (r?.code === "merge") return mergeErrorText(r.detail, t);
   if (r?.code === "http") return `HTTP ${r.status}${r.detail ? ` — ${r.detail}` : ""}`;
   return `${t.ubNetwork}${r?.detail ? ` (${r.detail})` : ""}`;
 }
