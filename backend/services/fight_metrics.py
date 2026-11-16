@@ -9,6 +9,7 @@ _build_match_pauses 는 _fight_to_record 의존이라 함께 이동(다른 사�
 from typing import List, Dict, Any
 from config import FIGHT_QUIET_GAP_SEC, HERO_ROLE_DATA, TRADE_WINDOW_SEC
 from parsers.log_parser import normalize_team_name
+from parsers.log_merge import merge_fields_from_column
 from services.fight_analysis import compute_fights
 
 def build_fight_summaries(kill_events: List[Dict[str, Any]], team1: str, team2: str, quiet_gap_sec: int = FIGHT_QUIET_GAP_SEC):
@@ -257,4 +258,5 @@ def _fight_to_record(f: dict, our_side: int, t1: str, t2: str,
         "video_offset": m.video_offset or 0,
         "game_setup_sec": m.game_setup_sec,
         "pauses": _build_match_pauses(m),
+        **merge_fields_from_column(getattr(m, "log_merge", None)),   # 재시작 병합 매치만 log_segments
     }

@@ -60,8 +60,8 @@ const pct0 = (v) => (v == null ? '-' : `${Math.round(v * 100)}%`);
 
 // [STEP3] 이미지 리졸버는 gameData.getHeroImageSrc(SSOT image 필드 기반)로 통합·임포트.
 
-const getYouTubeLink = (videoUrl, offset, timestamp, pauses = [], gameSetupSec = null, deltaSec = 0) => {
-    const matchLike = { video_url: videoUrl, video_offset: offset, game_setup_sec: gameSetupSec, pauses };
+const getYouTubeLink = (videoUrl, offset, timestamp, pauses = [], gameSetupSec = null, deltaSec = 0, logSegments = undefined) => {
+    const matchLike = { video_url: videoUrl, video_offset: offset, game_setup_sec: gameSetupSec, pauses, log_segments: logSegments };
     return buildVideoLink(videoUrl, timestamp, matchLike, undefined, deltaSec) || "#";
 };
 
@@ -654,7 +654,7 @@ export default function OverallStats({ onBack, onGoSessions }) {
                         timestamp: ev.timestamp,
                         roundNumber: r.round_number,
                         effectiveDelta: r.effective_delta || 0, // 라운드별 VOD 보정(라운드 전환 연출 타이머 정지)
-                        videoUrl: m.video_url, videoOffset: m.video_offset, gameSetupSec: m.game_setup_sec, pauses: m.pauses,
+                        videoUrl: m.video_url, videoOffset: m.video_offset, gameSetupSec: m.game_setup_sec, pauses: m.pauses, logSegments: m.log_segments,
                         type: ev.event_type,
                         player_team: ev.player_team,
                         result
@@ -697,7 +697,7 @@ export default function OverallStats({ onBack, onGoSessions }) {
                     id: `${x.match.id}-${x.source}-${x.timestamp}-${i}`,
                     matchName: x.match.map_name, desc, hero: x.hero, timestamp: x.timestamp,
                     roundNumber: x.roundNumber, effectiveDelta: x.effectiveDelta,
-                    videoUrl: x.match.video_url, videoOffset: x.match.video_offset, gameSetupSec: x.match.game_setup_sec, pauses: x.match.pauses,
+                    videoUrl: x.match.video_url, videoOffset: x.match.video_offset, gameSetupSec: x.match.game_setup_sec, pauses: x.match.pauses, logSegments: x.match.log_segments,
                     type: x.source === 'kill' ? 'kill' : x.source === 'ult' ? 'ultimate_start' : 'ability_use',
                     player_team: x.team, result, source: x.source,
                 };
@@ -858,8 +858,8 @@ export default function OverallStats({ onBack, onGoSessions }) {
                         <>
                         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px, 1fr))', gap: '12px' }}>
                             {filteredData.moments.slice(0, shown).map((moment, idx) => (
-                                <a key={idx} href={getYouTubeLink(moment.videoUrl, moment.videoOffset, moment.timestamp, moment.pauses, moment.gameSetupSec, moment.effectiveDelta)} target="_blank" rel="noopener noreferrer"
-                                    {...vodClickProps(openVod, getYouTubeLink(moment.videoUrl, moment.videoOffset, moment.timestamp, moment.pauses, moment.gameSetupSec, moment.effectiveDelta), `${getMapDisplayName(moment.matchName)} · ${moment.desc}`)} style={{ textDecoration: 'none', background: theme.bg, border: `1px solid ${theme.border}`, borderRadius: '12px', padding: '16px', display: 'flex', flexDirection: 'column', gap: '8px', transition: 'transform 0.2s, border-color 0.2s' }} onMouseOver={e => { e.currentTarget.style.borderColor = theme.borderHighlight; e.currentTarget.style.transform = 'translateY(-2px)'; }} onMouseOut={e => { e.currentTarget.style.borderColor = theme.border; e.currentTarget.style.transform = 'translateY(0)'; }}>
+                                <a key={idx} href={getYouTubeLink(moment.videoUrl, moment.videoOffset, moment.timestamp, moment.pauses, moment.gameSetupSec, moment.effectiveDelta, moment.logSegments)} target="_blank" rel="noopener noreferrer"
+                                    {...vodClickProps(openVod, getYouTubeLink(moment.videoUrl, moment.videoOffset, moment.timestamp, moment.pauses, moment.gameSetupSec, moment.effectiveDelta, moment.logSegments), `${getMapDisplayName(moment.matchName)} · ${moment.desc}`)} style={{ textDecoration: 'none', background: theme.bg, border: `1px solid ${theme.border}`, borderRadius: '12px', padding: '16px', display: 'flex', flexDirection: 'column', gap: '8px', transition: 'transform 0.2s, border-color 0.2s' }} onMouseOver={e => { e.currentTarget.style.borderColor = theme.borderHighlight; e.currentTarget.style.transform = 'translateY(-2px)'; }} onMouseOut={e => { e.currentTarget.style.borderColor = theme.border; e.currentTarget.style.transform = 'translateY(0)'; }}>
                                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                                         <div style={{ fontSize: '12px', color: theme.textSub, display:'flex', alignItems:'center', gap:'4px' }}><MapIcon size={12}/> {moment.matchName}</div>
                                         <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>

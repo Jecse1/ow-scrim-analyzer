@@ -581,7 +581,7 @@ export const VOD_PAGE = 20;
 
 const vodLinkOf = (r) => {
     if (!hasVideo(r.video_url)) return null;
-    const match = { video_offset: r.video_offset, game_setup_sec: r.game_setup_sec, pauses: r.pauses || [] };
+    const match = { video_offset: r.video_offset, game_setup_sec: r.game_setup_sec, pauses: r.pauses || [], log_segments: r.log_segments };
     return buildVideoLink(r.video_url, Math.max(0, Number(r.start_timestamp) || 0), match, undefined, r.effective_delta || 0);
 };
 

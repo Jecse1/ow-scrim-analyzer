@@ -29,6 +29,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.encoders import jsonable_encoder
 from cache import cached_json_response, register_warmer, _json_bytes, _json_bytes_list
 from parsers.log_parser import resolve_map_type, is_match_level_map
+from parsers.log_merge import merge_fields_from_column
 from serializers import (
     _db_event_to_dict, _db_player_stat_to_dict, _aggregate_match_stats, _db_session_to_dict,
 )
@@ -206,6 +207,7 @@ def _first_fight_item(m: "DBMatch", s: "DBSession", map_type: str,
         "video_offset": m.video_offset or 0,
         "game_setup_sec": m.game_setup_sec,
         "pauses": _build_match_pauses(m),
+        **merge_fields_from_column(getattr(m, "log_merge", None)),   # 재시작 병합 매치만 log_segments
     }
 
 

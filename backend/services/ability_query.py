@@ -24,6 +24,7 @@ from config import effective_video_delta
 from db import ability_store
 from game_data import HEROES_DATA, canonical_map_name
 from parsers.log_parser import resolve_map_type
+from parsers.log_merge import merge_fields_from_column
 
 PAGE_SIZE = 100
 GROUP_GAP_SEC = 3.0
@@ -45,7 +46,8 @@ async def load_meta(gen: int) -> dict:
     async with AsyncSessionLocal() as db:
         ms = (await db.execute(
             select(Match.id, Match.session_id, Session.scrim_name, Session.date, Match.match_index, Match.map_name,
-                   Match.team1_name, Match.team2_name, Match.video_url, Match.video_offset, Match.game_setup_sec)
+                   Match.team1_name, Match.team2_name, Match.video_url, Match.video_offset, Match.game_setup_sec,
+                   Match.log_merge)
             .join(Session, Session.id == Match.session_id)
             .where(Match.deleted_at.is_(None), Session.deleted_at.is_(None),
                    or_(Match.source == "log", Match.source.is_(None))))).all()
@@ -55,11 +57,12 @@ async def load_meta(gen: int) -> dict:
         pteams = (await db.execute(select(PlayerStat.match_id, PlayerStat.player_name, PlayerStat.team_name)
                                    .distinct())).all()
     meta = {}
-    for mid, sid, name, date, idx, mp, t1, t2, vurl, voff, gss in ms:
+    for mid, sid, name, date, idx, mp, t1, t2, vurl, voff, gss, lmerge in ms:
         meta[mid] = {"session_id": sid, "scrim_name": name or "", "date": date or "", "match_index": idx,
                      "map_name": mp or "", "map_canon": canonical_map_name(mp or ""), "map_type": resolve_map_type(mp or ""),
                      "team1_name": t1 or "", "team2_name": t2 or "", "video_url": vurl or "", "video_offset": voff or 0,
-                     "game_setup_sec": gss, "pauses": [], "round_delta": {}, "pteam": {}}
+                     "game_setup_sec": gss, "pauses": [], "round_delta": {}, "pteam": {},
+                     **merge_fields_from_column(lmerge)}   # 재시작 병합 매치만 log_segments
     for mid, s, e, d in pauses:
         if mid in meta:
             meta[mid]["pauses"].append({"start_sec": s, "end_sec": e, "duration": d})
@@ -75,7 +78,7 @@ async def load_meta(gen: int) -> dict:
 
 def _match_public(m: dict) -> dict:
     return {k: m[k] for k in ("session_id", "scrim_name", "date", "match_index", "map_name", "team1_name", "team2_name",
-                              "video_url", "video_offset", "game_setup_sec", "pauses")}
+                              "video_url", "video_offset", "game_setup_sec", "pauses", "log_segments") if k in m}
 
 
 def _delta(m: dict, round_no) -> int:

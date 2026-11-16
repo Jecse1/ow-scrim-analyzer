@@ -29,12 +29,30 @@ export function hasVideo(videoUrl) {
   return !!(videoUrl && videoUrl.trim() !== '');
 }
 
+// 재시작으로 갈린 로그를 이어 붙인 매치(match.log_segments, 서버 parsers/log_merge.link_segments):
+// 이벤트가 속한 로그 구간 안에서 시작한 퍼즈만 더한다. 뒤 구간 위치는 파일 시각 차(실제 시계)로 잡혀
+// 앞 구간 퍼즈 시간이 이미 들어 있으므로, 앞 구간 퍼즈를 뒤 구간 이벤트에 또 더하면 이중 계산이 된다.
+//   구간 k = ts_from ≤ eventTimestamp 인 마지막 구간(ts_from 은 이벤트 timestamp 와 같은 좌표)
+//   구간 k 의 영상 범위 = [첫 로그 시작 + wall_from_sec(k), 첫 로그 시작 + wall_from_sec(k+1)), 첫 구간 왼쪽은 열림
+//   첫 로그 시작의 영상 위치 = video_offset − game_setup_sec(옛 방식은 video_offset)
+// log_segments 가 없으면(로그 1개 매치) pauses 를 그대로 돌려준다 — 기존 링크와 같다.
+export function segmentPauses(pauses, eventTimestamp, match) {
+  const segs = match?.log_segments;
+  if (!Array.isArray(segs) || segs.length < 2) return pauses;
+  let k = 0;
+  for (let i = 1; i < segs.length; i++) if (eventTimestamp >= segs[i].ts_from) k = i;
+  const logStart = (Number(match?.video_offset) || 0) - (match?.game_setup_sec ?? 0);
+  const lo = k === 0 ? -Infinity : logStart + segs[k].wall_from_sec;
+  const hi = k + 1 < segs.length ? logStart + segs[k + 1].wall_from_sec : Infinity;
+  return pauses.filter((p) => p.start_sec >= lo && p.start_sec < hi);
+}
+
 export function buildVideoLink(videoUrl, eventTimestamp, match, pauseOverride, deltaSec = 0) {
   if (!videoUrl) return null;
 
   const videoOffset = Number(match?.video_offset) ?? 0;
   const gameSetupSec = match?.game_setup_sec;
-  const pauses = pauseOverride ?? match?.pauses ?? [];
+  const pauses = segmentPauses(pauseOverride ?? match?.pauses ?? [], eventTimestamp, match);
   // deltaSec = 라운드 전환 연출 동안 경기 타이머가 멈춰 생기는 영상 축 지연(라운드별 보정값).
   // pause와 같은 성질(영상에만 존재하는 시간)이므로 pause 포함 판정 전에 base에 더한다.
   const delta = Number(deltaSec) || 0;

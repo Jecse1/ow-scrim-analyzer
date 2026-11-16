@@ -147,7 +147,7 @@ export default function FirstFightStats() {
                                     {g.rows.map(({ it, idx }) => {
                                         const rowBg = idx % 2 === 0 ? 'transparent' : 'rgba(255,255,255,0.02)';
                                         const videoUrl = it.video_url || "";
-                                        const match = { video_url: videoUrl, video_offset: it.video_offset, game_setup_sec: it.game_setup_sec, pauses: it.pauses || [] };
+                                        const match = { video_url: videoUrl, video_offset: it.video_offset, game_setup_sec: it.game_setup_sec, pauses: it.pauses || [], log_segments: it.log_segments };
                                         // 첫한타 시작 시점으로 점프 (stored 좌표 — 파서 -2초 리드 포함)
                                         const jumpTs = Math.max(0, Number(it.start_timestamp) || 0);
                                         const link = hasVideo(videoUrl) ? buildVideoLink(videoUrl, jumpTs, match, undefined, it.effective_delta || 0) : null;
