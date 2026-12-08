@@ -1996,11 +1996,13 @@
     {
       "id": "doctrine",
       "logName": "독트린",
-      "en": "",
+      "en": "Doctrine",
       "ko": "독트린",
       "role": "support",
       "image": "독트린",
-      "aliases": [],
+      "aliases": [
+        "Doctrine"
+      ],
       "skills": {
         "Ability 1": "추진형 장막",
         "Ability 2": "활기 드론",
@@ -2021,6 +2023,42 @@
         "role": "Support",
         "order": 53
       }
+    },
+    {
+      "id": "hudson",
+      "logName": "허드슨",
+      "en": "Hudson",
+      "ko": "허드슨",
+      "role": "damage",
+      "image": "허드슨",
+      "aliases": [
+        "Hudson"
+      ],
+      "skills": {
+        "Ability 1": "고공 이동",
+        "Ability 2": "주먹다짐",
+        "Ultimate": "소등",
+        "Secondary Fire": "전천후 우산"
+      },
+      "skillsEn": {
+        "Ability 1": "High Line",
+        "Ability 2": "Roughhouse",
+        "Ultimate": "Lights Out",
+        "Secondary Fire": "Weatherproof"
+      },
+      "koreanHeroMap": {
+        "허드슨": "Hudson"
+      },
+      "roleForms": [
+        "허드슨",
+        "Hudson"
+      ],
+      "banpick": {
+        "id": "hudson",
+        "name": "허드슨",
+        "role": "Damage",
+        "order": 54
+      }
     }
   ],
   "heroEn2koExplicit": {
@@ -2029,6 +2067,7 @@
     "Freja": "프레야",
     "Vendetta": "벤데타",
     "Wuyang": "우양",
+    "Doctrine": "독트린",
     "D.Va": "D.Va",
     "D.Mon": "D.Mon"
   }

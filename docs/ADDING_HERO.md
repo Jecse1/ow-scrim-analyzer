@@ -141,9 +141,17 @@ node frontend/scripts/screenshot.mjs
 
 ## 미결 TODO
 
-- **독트린(doctrine, order 53)**: `en` 공란·초상화 이미지 없음 상태로 등록됨.
-  공식 영문명 확정 시 `en`·`aliases`·`heroEn2koExplicit` 보강, 초상화 확보 시
-  `{image}.png` 추가 후 `check_image_fields.mjs` 재검증.
+- **독트린(doctrine, order 53)**: 정리 완료(2026-12-09). `en`=`Doctrine`(공식 패치노트)·`aliases`·
+  `heroEn2koExplicit`(Doctrine→독트린, `koreanHeroMap` 이 비어 있어 역파생이 없으므로 명시) 보강,
+  초상화 `독트린.png` 있음. `zh`·`skillsZh` 는 출처가 없어 비워 둠(표시는 en 폴백).
+- **허드슨(hudson, order 54)**: 2026-12-08 패치(시즌 6)로 추가. 로그 표기 `허드슨` 과 스킬 칸 매핑
+  (Ability 1/2·Ultimate·Secondary Fire)은 실제 로그 없이 넣은 값 — **첫 로그로 확인 필요**.
+  `zh`·`skillsZh` 는 출처가 없어 비워 둠(독트린과 같은 처리). `banpick.order` 는 공격 묶음 마지막(52)+1 이
+  독트린(53)과 겹쳐 전체 최댓값+1 인 54 로 둠 — 그리드는 역할 탭별로 걸러 보여 주므로 화면 위치는 같다.
+
+### 참고: 정본 밖에 영웅 이름이 남아 있는 곳
+- 종합 통계 필터의 영웅 판정 목록은 `gameData.KNOWN_HERO_NAMES`(정본 파생)를 쓴다(2026-12-09 전환).
+- 그 밖에 코드에 영웅 이름 목록을 직접 적어 둔 곳은 없다(주석·i18n 예시 문구·테스트 데이터만 있음).
 
 ---
 
