@@ -10,7 +10,7 @@ import { computeFights } from './utils/fightAnalysis';
 import { buildMapSummary, manualToPseudoRecords } from './utils/mapSummary';
 import { buildVideoLink, hasVideo } from './utils/videoLink';
 import { useVod, vodClickProps } from './VodPlayerContext';
-import { getHeroImageSrc, getHeroByName, getDisplayName, getMapDisplayName, resolveMapEntry, findMapEntriesByPartial, normalizeMapKey, canonicalMapName, getSkillName } from './gameData';
+import { getHeroImageSrc, getHeroByName, getDisplayName, KNOWN_HERO_NAMES, getMapDisplayName, resolveMapEntry, findMapEntriesByPartial, normalizeMapKey, canonicalMapName, getSkillName } from './gameData';
 import { isSkillQuery, buildSkillMoments } from './utils/skillSearch';
 import { BASE_TEAM } from './config';
 import { MIN_LOST_FIGHTS } from './utils/analysisConstants';
@@ -23,7 +23,8 @@ const KEYWORD_TYPES = { MAP: "MAP", HERO: "HERO", EVENT: "EVENT", RESULT: "RESUL
 const SKILL_KEYCAP = { 'Ability 1': 'Shift', 'Ability 2': 'E', 'Ultimate': 'Q' };
 const EVENT_KEYWORDS = { "궁극기": "ultimate_start", "궁": "ultimate_start", "ult": "ultimate_start", "처치": "kill", "킬": "kill", "kill": "kill", "죽음": "death", "데스": "death", "death": "death" };
 const RESULT_KEYWORDS = { "승리": "win", "승": "win", "win": "win", "패배": "loss", "패": "loss", "loss": "loss", "lose": "loss", "무승부": "draw", "무": "draw", "draw": "draw" };
-const KNOWN_HEROES = [ '디바', '둠피스트', '정커퀸', '마우가', '오리사', '라마트라', '라인하르트', '로드호그', '시그마', '윈스턴', '레킹볼', '자리야', '해저드', '애쉬', '바스티온', '캐서디', '에코', '겐지', '한조', '정크랫', '메이', '파라', '리퍼', '소전', '솔저76', '솜브라', '시메트라', '토르비욘', '트레이서', '위도우메이커', '벤처', '벤데타', '프레야', '시온', '아나', '바티스트', '브리기테', '일리아리', '주노', '키리코', '라이프위버', '루시우', '메르시', '모이라', '젠야타', '우양', '제트팩 캣', '미즈키', '엠레', '디몬', 'D.Mon' ];
+// 영웅 판정 목록 = 정본(heroes.json) 파생 표기 전체(gameData.KNOWN_HERO_NAMES)
+const KNOWN_HEROES = KNOWN_HERO_NAMES;
 
 const COLOR_TEAM1 = FIXED_COLORS.team1;
 const COLOR_TEAM2 = FIXED_COLORS.team2;

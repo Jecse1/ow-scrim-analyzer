@@ -51,6 +51,12 @@ export const getHeroByName = (name) => {
   return hits.size === 1 ? [...hits][0] : null;
 };
 
+// 알려진 영웅 표기 전체(logName/ko/en/displayKo/aliases) — 종합 통계 필터의 영웅 판정 목록.
+//   예전 OverallStats 의 손으로 적은 KNOWN_HEROES 를 대체(신규 영웅이 정본만으로 반영되게).
+export const KNOWN_HERO_NAMES = [...new Set(
+  HEROES.flatMap((h) => [h.logName, h.ko, h.en, h.displayKo, ...(h.aliases || [])]).filter(Boolean),
+)];
+
 // ── 역할 ─────────────────────────────────────────────────────────────────────
 export const getRole = (name) => {
   const h = getHeroByName(name);
