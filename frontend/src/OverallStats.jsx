@@ -14,6 +14,7 @@ import { getHeroImageSrc, getHeroByName, getDisplayName, KNOWN_HERO_NAMES, getMa
 import { isSkillQuery, buildSkillMoments } from './utils/skillSearch';
 import { BASE_TEAM } from './config';
 import { MIN_LOST_FIGHTS } from './utils/analysisConstants';
+import { matchesResultTag } from './utils/resultFilter';
 
 const API_BASE = import.meta.env.PROD ? "" : "";
 
@@ -473,14 +474,7 @@ export default function OverallStats({ onBack, onGoSessions }) {
     const baseMatches = targetMatches;
 
     if (resultTag) {
-        targetMatches = targetMatches.filter(m => {
-            if (resultTag.value === 'draw') return m.result && m.result.includes('무');
-            if (baseTeam === 'All') return true;
-            const isWin = m.winner === baseTeam;
-            if (resultTag.value === 'win') return isWin;
-            if (resultTag.value === 'loss') return !isWin && !(m.result && m.result.includes('무'));
-            return true;
-        });
+        targetMatches = targetMatches.filter(m => matchesResultTag(m, resultTag.value, baseTeam));
     }
 
     let totalWins = 0, totalGames = 0, totalKills = 0, totalDeaths = 0, totalDmg = 0;
