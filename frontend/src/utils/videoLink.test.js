@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isSafeVideoUrl, buildVideoLink, segmentPauses } from "./videoLink";
+import { isSafeVideoUrl, buildVideoLink, segmentPauses, withTimeParam } from "./videoLink";
 
 describe("isSafeVideoUrl", () => {
   it("http/https 절대 URL 만 허용", () => {
@@ -75,5 +75,13 @@ describe("buildVideoLink — 원래 주소의 t 파라미터 위치", () => {
   it("기존 동작: 뒤쪽 &t=·t 없는 주소", () => {
     expect(buildVideoLink("https://www.youtube.com/watch?v=ABC&t=5s", 20, m)).toBe("https://www.youtube.com/watch?v=ABC&t=120");
     expect(buildVideoLink("https://youtu.be/ABC", 20, m)).toBe("https://youtu.be/ABC?t=120");
+  });
+});
+
+describe("withTimeParam — 수기 매치 영상 버튼(t=video_start_sec)", () => {
+  it("?t= 만 있던 주소도 ? 로 시작한다", () => {
+    expect(withTimeParam("https://youtu.be/ABC?t=30", 120)).toBe("https://youtu.be/ABC?t=120");
+    expect(withTimeParam("https://www.youtube.com/live/ABC?t=10", 5)).toBe("https://www.youtube.com/live/ABC?t=5");
+    expect(withTimeParam("https://www.youtube.com/watch?v=ABC", 7)).toBe("https://www.youtube.com/watch?v=ABC&t=7");
   });
 });

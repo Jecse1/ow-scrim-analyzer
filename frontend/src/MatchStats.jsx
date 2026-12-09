@@ -8,7 +8,7 @@ import {
 
 import { useTheme, FIXED_COLORS } from "./ThemeContext";
 import { useLanguage } from "./LanguageContext";
-import { buildVideoLink, hasVideo } from "./utils/videoLink";
+import { buildVideoLink, hasVideo, withTimeParam } from "./utils/videoLink";
 import { useVod } from "./VodPlayerContext";
 import { getDisplayName, HERO_SKILL_MAP, getSkillName, getMapDisplayName, getHeroImageSrc, TANK_HEROES, SUPPORT_HEROES, MAPS, getModeLabel } from "./gameData";
 import NoVideoModal from "./NoVideoModal";
@@ -1672,7 +1672,7 @@ const MatchStats = ({ matchId, onBack, matchData: initialMatchData }) => {
     const effWinner = md.winner || '';
     // 수기 매치 VOD: buildVideoLink(파서 좌표) 대신 t=video_start_sec 직접
     const vodUrl = hasVideo(md.video_url) && md.video_start_sec != null
-      ? `${md.video_url.replace(/[?&]t=[^&]*/g, '')}${md.video_url.includes('?') ? '&' : '?'}t=${Math.max(0, Math.floor(md.video_start_sec))}`
+      ? withTimeParam(md.video_url, Math.max(0, Math.floor(md.video_start_sec)))
       : (hasVideo(md.video_url) ? md.video_url : null);
     const uploadManualLog = async (file, file2 = null) => {   // file2 = 재시작 로그(선택)
       if (!file) return;
