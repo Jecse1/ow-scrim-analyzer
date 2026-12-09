@@ -118,6 +118,29 @@ def _delete_match_file(scrim_id: str, match_index: int) -> list[str]:
     return warnings
 
 
+def _renumber_match_files(scrim_id: str, moves: list) -> bool:
+    """매치 순번 변경 시 원문 로그(+ 병합 원본) 파일 번호도 옮긴다. moves = [(옛 번호, 새 번호)].
+    rebuild 는 파일 이름의 번호로 meta 매치를 찾으므로, 옮기지 않으면 교환된 두 매치가 서로의 로그를 파싱한다.
+    교환(1↔2)이 서로 덮어쓰지 않게 전부 임시 이름으로 옮긴 뒤 새 이름으로 옮긴다. 실패하면 False."""
+    staged = []
+    try:
+        for old, new in moves:
+            srcs = [(f"{ROW_DATA_DIR}/{scrim_id}_{old}.txt", f"{ROW_DATA_DIR}/{scrim_id}_{new}.txt")]
+            srcs += [(path, f"{ROW_DATA_DIR}/{log_part_name(scrim_id, new, part)}")
+                     for _, part, path in list_log_part_files(ROW_DATA_DIR, scrim_id, old)]
+            for src, dst in srcs:
+                if os.path.exists(src):
+                    tmp = f"{src}.renumber"
+                    os.replace(src, tmp)
+                    staged.append((tmp, dst))
+        for tmp, dst in staged:
+            os.replace(tmp, dst)
+        return True
+    except OSError as e:
+        tprint(f"[PATCH] 로그 파일 번호 변경 실패: {scrim_id} {moves}: {type(e).__name__}: {e}")
+        return False
+
+
 # 가정: meta.json 쓰기는 _json_lock + 임시 파일 교체로 원자적(단일 프로세스). meta 가 없으면 False.
 def _update_meta_json(scrim_id: str, mutate) -> bool:
     """meta.json(rebuild 소스)을 잠금 하에 읽어 mutate(meta)->bool 적용 후 원자적으로 저장.
@@ -175,6 +198,19 @@ def _update_match_fields_in_meta(scrim_id: str, match_id: str, fields: dict) -> 
         for m in meta.get("matches", []):
             if m.get("id") == match_id:
                 m.update(fields)
+                return True
+        return False
+    return _update_meta_json(scrim_id, mutate)
+
+
+def _renumber_merge_files_in_meta(scrim_id: str, match_id: str, match_index: int) -> bool:
+    """순번 변경 뒤 meta 병합 기록의 원본 파일 이름도 새 번호로(_renumber_match_files 와 짝).
+    rebuild 는 기록된 이름이 log_part_name(id, 번호, k) 와 같아야 원본으로 다시 병합한다."""
+    def mutate(meta):
+        for m in meta.get("matches", []):
+            rec = m.get("log_merge")
+            if m.get("id") == match_id and isinstance(rec, dict) and rec.get("files"):
+                rec["files"] = [log_part_name(scrim_id, match_index, k) for k in range(1, len(rec["files"]) + 1)]
                 return True
         return False
     return _update_meta_json(scrim_id, mutate)
@@ -1717,6 +1753,7 @@ async def patch_match(match_id: str, body: MatchPatchInput):
                 ]
 
             swapped = None
+            index_moves = []
             if body.match_index is not None and int(body.match_index) != m.match_index:
                 new_idx = int(body.match_index)
                 other = (await db.execute(
@@ -1729,6 +1766,7 @@ async def patch_match(match_id: str, body: MatchPatchInput):
                     swapped = other.id
                 m.match_index = new_idx
                 meta_fields["match_index"] = new_idx
+                index_moves = [(old_idx, new_idx)] + ([(new_idx, old_idx)] if other else [])
 
             scrim_id = m.session_id
             await db.commit()
@@ -1744,6 +1782,12 @@ async def patch_match(match_id: str, body: MatchPatchInput):
         meta_ok = _meta_sync(scrim_id, "patch_match", _update_match_fields_in_meta, scrim_id, match_id, meta_fields) and meta_ok
     if swapped:
         meta_ok = _meta_sync(scrim_id, "patch_match", _update_match_fields_in_meta, scrim_id, swapped, {"match_index": old_idx}) and meta_ok
+    log_ok = True
+    if index_moves:
+        log_ok = _renumber_match_files(scrim_id, index_moves)
+        meta_ok = _meta_sync(scrim_id, "patch_match", _renumber_merge_files_in_meta, scrim_id, match_id, new_idx) and meta_ok
+        if swapped:
+            meta_ok = _meta_sync(scrim_id, "patch_match", _renumber_merge_files_in_meta, scrim_id, swapped, old_idx) and meta_ok
     # 팀명 변경·자리 바꾸기·이름 교환 meta 동기화(rebuild 소스). meta 팀명은 로그 원본 순서를
     # 유지하고 자리 바꾸기는 teams_swapped 플래그만 토글 — 값 기반 rename/교환은 슬롯 무관하게 적용.
     # 이름 교환은 메타 팀명 값 자체를 A↔B 로 바꾸므로 rebuild 가 플래그 없이 재파싱만으로 복원된다.
@@ -1763,6 +1807,8 @@ async def patch_match(match_id: str, body: MatchPatchInput):
         resp["warning"] = team_warning
     if not meta_ok:
         resp["meta_warning"] = "meta_sync_failed"
+    if not log_ok:
+        resp["log_warning"] = "log_sync_failed"
     return resp
 
 

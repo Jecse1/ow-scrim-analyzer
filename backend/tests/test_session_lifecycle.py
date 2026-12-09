@@ -340,6 +340,31 @@ def test_rebuild_reproduces_live_after_edits(iso):
     assert {k: _snap(c, v) for k, v in mids.items()} == live
 
 
+def _fixture_log(name) -> bytes:
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", name), "rb") as f:
+        return f.read()
+
+
+def test_match_index_swap_keeps_logs_with_matches_after_rebuild(iso):
+    # 순번 교환 뒤 rebuild: 원문 로그 파일 이름의 번호도 함께 옮겨야 매치마다 제 로그를 다시 파싱한다
+    c, rows, _ = iso
+    from restart_logs import continuous, split_restart
+    sid, mids = _register(c, "ix", [_seg(map_name="도라도"), _seg(map_name="왕의 길")], date="2026-11-10", hours=("10", "12"))
+    parts = split_restart(continuous(rounds=2))            # 1번 = 재시작 병합 매치(원본 2개 보관)
+    r = c.post("/api/matches/upload", data={"scrim_id": sid, "match_index": "1"},
+               files={"file": (parts[0][1], parts[0][0].encode("utf-8"), "text/plain"),
+                      "file2": (parts[1][1], parts[1][0].encode("utf-8"), "text/plain")})
+    assert r.status_code == 200, r.text
+    assert _upload(c, sid, 2, body=_fixture_log("hybrid_score.txt")).status_code == 200
+    assert c.patch(f"/api/matches/{mids[1]}", json={"match_index": 2}).status_code == 200
+    live = {k: _snap(c, v) for k, v in mids.items()}
+    assert live[1]["match_index"] == 2 and live[2]["match_index"] == 1
+    assert sorted(n for n in os.listdir(rows) if n.startswith(f"{sid}_")) == sorted(
+        [f"{sid}_1.txt", f"{sid}_2.txt", f"{sid}_2.part1.txt", f"{sid}_2.part2.txt", f"{sid}_meta.json"])
+    _rebuild(c)
+    assert {k: _snap(c, v) for k, v in mids.items()} == live
+
+
 def test_d1_deleted_match_stays_deleted_after_rebuild(iso):
     # D1: 매치 삭제(단건·일괄)는 meta 의 매치 항목도 뺀다 — rebuild 가 삭제 매치를 되살리지 않게
     c, rows, _ = iso
