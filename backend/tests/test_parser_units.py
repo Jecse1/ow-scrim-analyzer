@@ -50,6 +50,8 @@ def test_get_player_role_score_uses_hero_only():
     ("700,2,2,0", ("Team A 승 (2 : 0)", 2, 0)),   # 정상 줄 = 경기 시간·라운드·점수 2칸
     ("700,2,2", ("Team A 승 (2 : 0)", 2, 0)),     # 점수 칸이 잘린 줄 — 라운드 점수(2:0)를 쓴다
     ("700,2", ("Team A 승 (2 : 0)", 2, 0)),       # 경기 시간이 점수로 들어가면 안 된다
+    ("700,2,2,", ("Team A 승 (2 : 0)", 2, 0)),    # 쉼표 뒤에서 끊긴 줄 — 칸은 4개지만 숫자는 3개
+    ("700,2,nan,1", ("Team A 승 (2 : 0)", 2, 0)), # 점수 칸이 숫자가 아님 — 라운드·점수를 섞어 읽지 않는다
 ])
 def test_truncated_match_end_does_not_supply_score(fixture_text, tail, expected):
     from parsers.log_parser import parse_overwatch_log
