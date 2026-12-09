@@ -162,6 +162,31 @@ def test_short_round_end_is_skipped_like_parser():
     assert _code([(a, na), (b, nb)]) == "merge_first_no_round_end"
 
 
+def _nan_score(text, which):
+    """which 번째(0부터) round_end 의 1팀 점수 칸을 nan 으로."""
+    ls = text.splitlines()
+    i = [k for k, l in enumerate(ls) if ",round_end," in l][which]
+    q = ls[i].split(",")
+    q[5] = "nan"
+    ls[i] = ",".join(q)
+    return "\n".join(ls) + "\n"
+
+
+def test_round_end_with_nan_score_is_skipped_like_parser():
+    # 점수가 숫자가 아닌 round_end 는 파서처럼 라운드 끝으로 보지 않는다 — 앞 점수를 0 으로 잘못 더하지 않게
+    # (1) 앞 파일의 유일한 round_end 가 nan → 끊긴 라운드 끝이 없음
+    (a, na), (b, nb) = split_restart(continuous())
+    assert _code([(_nan_score(a, -1), na), (b, nb)]) == "merge_first_no_round_end"
+    # (2) 마지막 round_end 만 nan, 앞 라운드는 정상 → 그 뒤 라운드가 이미 진행됨
+    (a, na), (b, nb) = split_restart(continuous(rounds=3), at_rounds=(3,))
+    assert _code([(_nan_score(a, -1), na), (b, nb)]) == "merge_first_round_played"
+    # (3) 앞 라운드 round_end 만 nan, 마지막은 정상 → 병합. 같은 줄이 든 연속 로그와 결과가 같다
+    cont = continuous(rounds=3, match_end=True)
+    (a, na), (b, nb) = split_restart(cont, at_rounds=(3,))
+    merged, _info = _merge([(_nan_score(a, 0), na), (b, nb)])
+    assert _norm(_analyze(merged)[1]) == _norm(_analyze(_nan_score(cont, 0))[1])
+
+
 def test_non_finite_numbers_do_not_crash():
     # 게임 시각이 nan 인 줄은 파서처럼 값 그대로 두고 병합한다(ValueError 로 500 이 나지 않게)
     (a, na), (b, nb) = split_restart(continuous())

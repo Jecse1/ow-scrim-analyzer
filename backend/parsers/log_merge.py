@@ -128,10 +128,12 @@ class _Log:
             if ev == "match_start" and self.labels is None and len(parts) > 6:
                 self.map, self.mode = parts[3].strip(), parts[4].strip()
                 self.labels = (parts[5].strip(), parts[6].strip())
-            # round_end 는 점수 두 칸(+4·+5)까지 있어야 파서가 읽는다 — 모자라면 파서처럼 건너뛴다
+            # round_end 는 점수 두 칸(+4·+5)까지 유한한 숫자여야 파서가 읽는다 — 아니면 파서처럼 건너뛴다
             elif ev in ("round_start", "round_end") and len(parts) > (6 if ev == "round_end" else 3):
                 r, g = _num(parts[3]), _num(parts[2])
                 if r is None or g is None:
+                    continue
+                if ev == "round_end" and (_num(parts[5]) is None or _num(parts[6]) is None):
                     continue
                 (self.round_starts if ev == "round_start" else self.round_ends).append((i, int(r), g, parts))
             elif ev == "match_end":
