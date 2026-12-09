@@ -716,6 +716,9 @@ async def upload_match_log(scrim_id: str = Form(...), match_index: int = Form(..
             # 사전 검사·파싱·계산(DB 쓰기 전 구간)은 CPU 작업 — 스레드풀에서 돌려 이벤트 루프를 막지 않는다.
             pre, parsed, target_match, game_setup_sec = await run_in_threadpool(
                 _parse_upload_log, log_text, enc_fallback, c_t1, c_t2, scrim_id, match_index, is_dry)
+            # 선수 기록이 하나도 없으면(빈 파일·로그 아님) 거부 — 받으면 기존 매치 결과·원문 로그를 0:0 로 덮는다(명단 API 와 같은 기준)
+            if not any((parsed.get("rounds_stats") or {}).values()):
+                raise HTTPException(status_code=422, detail="선수 기록(player_stat)이 없습니다 — 오버워치 워크숍 로그 파일인지 확인하세요")
             pre_resp = {"warnings": pre["warnings"], "warning_count": pre["warning_count"]}
             # 로그로 승자를 못 가린 무승부면 사유(판정 경로)를 응답에 싣는다(경고 표시용 — 저장·판정 무관).
             _wpath = (target_match.get("winner_detail") or {}).get("path") or ""

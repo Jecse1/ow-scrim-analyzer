@@ -383,6 +383,19 @@ def test_delete_match_db_failure_keeps_log_and_meta(iso, monkeypatch):
     assert c.get(f"/api/matches/{mids[1]}").status_code == 200
 
 
+@pytest.mark.parametrize("body", [b"", bytes(range(256)) * 10, b"a,b,c\n1,2,3\n"])
+def test_upload_without_player_stats_is_rejected(iso, body):
+    # 선수 기록이 없는 파일(빈 파일·로그 아님)은 422 — 기존 매치 결과·원문 로그를 덮지 않는다(명단 API 와 같은 기준)
+    c, rows, _ = iso
+    sid, mids = _register(c, "np", [_seg()], date="2026-11-10", hours=("16", "18"))
+    assert _upload(c, sid, 1).status_code == 200
+    before, log_before = _snap(c, mids[1]), _read(f"{rows}/{sid}_1.txt")
+    assert _upload(c, sid, 1, body=body).status_code == 422
+    assert _upload(c, sid, 1, body=body, dry_run="1").status_code == 422
+    assert _snap(c, mids[1]) == before
+    assert _read(f"{rows}/{sid}_1.txt") == log_before
+
+
 def test_d1_deleted_match_stays_deleted_after_rebuild(iso):
     # D1: 매치 삭제(단건·일괄)는 meta 의 매치 항목도 뺀다 — rebuild 가 삭제 매치를 되살리지 않게
     c, rows, _ = iso
