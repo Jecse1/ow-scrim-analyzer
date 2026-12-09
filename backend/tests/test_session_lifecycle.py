@@ -383,7 +383,26 @@ def test_delete_match_db_failure_keeps_log_and_meta(iso, monkeypatch):
     assert c.get(f"/api/matches/{mids[1]}").status_code == 200
 
 
-@pytest.mark.parametrize("body", [b"", bytes(range(256)) * 10, b"a,b,c\n1,2,3\n"])
+def test_team_rename_keeps_result_of_other_team(iso):
+    # 팀명 치환은 result 의 승자 이름이 정확히 그 팀일 때만 바꾼다 — 부분 일치(Z ⊂ Zeta, Team A ⊂ Team AB) 금지.
+    # live 결과 = rebuild 결과(rebuild 는 팀명으로 result 를 다시 만든다)
+    c, rows, _ = iso
+    sid, mids = _register(c, "rr", [_seg(t1=BASE, t2="Zeta"), _seg(t1="Z", t2=BASE), _seg(t1=BASE, t2="Team AB")],
+                          date="2026-11-11", hours=("10", "12"))
+    for i in (1, 2, 3):
+        assert _upload(c, sid, i).status_code == 200     # 샘플 로그 = 2팀 승 1:2
+    assert c.patch(f"/api/sessions/{sid}", json={"teamRenameFrom": "Z", "teamRenameTo": "Q"}).status_code == 200
+    assert c.patch(f"/api/matches/{mids[3]}", json={"team1Name": "Team X"}).status_code == 200
+    result = lambda k: c.get(f"/api/matches/{mids[k]}").json()["result"]
+    live = {k: result(k) for k in mids}
+    assert live[1] == "Zeta 승 (1 : 2)"
+    assert live[2] == "Team A 승 (1 : 2)"
+    assert live[3] == "Team AB 승 (1 : 2)"
+    _rebuild(c)
+    assert {k: result(k) for k in mids} == live
+
+
+@pytest.mark.parametrize("body", [b"",bytes(range(256)) * 10, b"a,b,c\n1,2,3\n"])
 def test_upload_without_player_stats_is_rejected(iso, body):
     # 선수 기록이 없는 파일(빈 파일·로그 아님)은 422 — 기존 매치 결과·원문 로그를 덮지 않는다(명단 API 와 같은 기준)
     c, rows, _ = iso

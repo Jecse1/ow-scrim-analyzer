@@ -250,6 +250,18 @@ def _update_match_wo_in_meta(scrim_id: str, match_id: str, wo_value, winner_sour
 
 
 # ── 팀명 치환·자리 바꾸기 공용 헬퍼(세션 편집·매치 편집·rebuild 공유) ──────────────
+def _rename_team_in_result(result: str, old: str, new: str) -> str:
+    """result 문자열의 팀명 치환 — 승자 이름이 정확히 old 일 때만("{팀} 승 (…)" 머리 또는 전체 일치).
+    부분 문자열 치환은 다른 팀 이름(old='Z' → 'Zeta 승')까지 바꿔, rebuild 가 다시 만드는 result 와 어긋났다."""
+    if not result:
+        return result
+    if result == old:
+        return new
+    if result.startswith(f"{old} 승 "):
+        return new + result[len(old):]
+    return result
+
+
 # 가정: 팀명은 값으로만 식별(슬롯 무관) — 한 매치의 두 팀 이름은 서로 다르다.
 async def _rename_team_in_match_db(db, match, old: str, new: str):
     """한 매치 범위에서 '팀명 문자열' 컬럼을 old→new 로 값 치환(DB만, meta는 호출자 담당).
@@ -263,7 +275,7 @@ async def _rename_team_in_match_db(db, match, old: str, new: str):
     if match.team2_name == old: match.team2_name = new
     if (match.winner or "") == old: match.winner = new
     if (match.winner_override or "") == old: match.winner_override = new
-    if match.result and old in match.result: match.result = match.result.replace(old, new)
+    if match.result: match.result = _rename_team_in_result(match.result, old, new)
     await db.execute(sa_update(DBRound)
                      .where(DBRound.match_id == match.id, DBRound.winner == old)
                      .values(winner=new))
@@ -332,8 +344,8 @@ def _rename_team_in_meta_match(scrim_id: str, match_id: str, old: str, new: str)
                       "winner", "winner_override"):
                 if m.get(k) == old:
                     m[k] = new; changed = True
-            if m.get("result") and old in m["result"]:
-                m["result"] = m["result"].replace(old, new); changed = True
+            if m.get("result") and _rename_team_in_result(m["result"], old, new) != m["result"]:
+                m["result"] = _rename_team_in_result(m["result"], old, new); changed = True
             # 로그 매치 meta는 rounds를 저장하지 않지만(rebuild가 재생성), 있으면 winner 동일 규칙 적용.
             for rnd in m.get("rounds", []):
                 if rnd.get("winner") == old:
@@ -1599,8 +1611,8 @@ async def patch_session(scrim_id: str, body: SessionPatchInput):
                 for k in ("team1_name", "team2_name", "winner", "winner_override"):
                     if m.get(k) == rn_from:
                         m[k] = rn_to; changed = True
-                if m.get("result") and rn_from in m["result"]:
-                    m["result"] = m["result"].replace(rn_from, rn_to); changed = True
+                if m.get("result") and _rename_team_in_result(m["result"], rn_from, rn_to) != m["result"]:
+                    m["result"] = _rename_team_in_result(m["result"], rn_from, rn_to); changed = True
         return changed
     resp = {"success": True, "scrim_id": scrim_id,
             "renamed": {"from": rn_from, "to": rn_to} if rn_from else None}
