@@ -44,3 +44,17 @@ def test_get_player_role_score_uses_hero_only():
     assert get_player_role_score("우양", "트레이서") == 1
     assert get_player_role_score("벤데타", "아나") == 2
     assert get_player_role_score("PlayerA", "우양") == get_role_score("우양")
+
+
+@pytest.mark.parametrize("tail, expected", [
+    ("700,2,2,0", ("Team A 승 (2 : 0)", 2, 0)),   # 정상 줄 = 경기 시간·라운드·점수 2칸
+    ("700,2,2", ("Team A 승 (2 : 0)", 2, 0)),     # 점수 칸이 잘린 줄 — 라운드 점수(2:0)를 쓴다
+    ("700,2", ("Team A 승 (2 : 0)", 2, 0)),       # 경기 시간이 점수로 들어가면 안 된다
+])
+def test_truncated_match_end_does_not_supply_score(fixture_text, tail, expected):
+    from parsers.log_parser import parse_overwatch_log
+    from services.stats import calculate_pure_stats
+    text = fixture_text("control_simple.txt").replace(",match_end,700,2,2,0", f",match_end,{tail}")
+    target = {}
+    calculate_pure_stats(parse_overwatch_log(text, custom_t1="Team A", custom_t2="Team Z"), target)
+    assert (target["result"], target["score_t1"], target["score_t2"]) == expected

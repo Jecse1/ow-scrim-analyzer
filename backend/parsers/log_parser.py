@@ -170,7 +170,9 @@ def parse_overwatch_log(log_text: str, custom_t1: str = None, custom_t2: str = N
                 for t in tail:
                     try: nums.append(int(float(t)))
                     except: continue
-                if len(nums) >= 2:
+                # 정상 줄 = 경기 시간·라운드·점수 2칸(최소 4칸). 칸이 모자란(쓰다 끊긴) 줄의 마지막 숫자 2개는
+                # 점수가 아니라 경기 시간·라운드일 수 있다 — 점수로 쓰지 않는다(라운드 점수가 대신 쓰인다).
+                if len(tail) >= 4 and len(nums) >= 2:
                     match_end_score_t1 = nums[-2]
                     match_end_score_t2 = nums[-1]
 
