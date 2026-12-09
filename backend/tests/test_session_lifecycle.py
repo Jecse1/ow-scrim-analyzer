@@ -365,6 +365,24 @@ def test_match_index_swap_keeps_logs_with_matches_after_rebuild(iso):
     assert {k: _snap(c, v) for k, v in mids.items()} == live
 
 
+def test_delete_match_db_failure_keeps_log_and_meta(iso, monkeypatch):
+    # 단건 삭제: DB 커밋이 실패하면 500 — 원문 로그·meta 는 그대로(일괄 삭제와 같은 규칙)
+    from sqlalchemy.ext.asyncio import AsyncSession
+    c, rows, _ = iso
+    sid, mids = _register(c, "dm", [_seg()], date="2026-11-10", hours=("13", "15"))
+    assert _upload(c, sid, 1).status_code == 200
+
+    async def boom(self):
+        raise RuntimeError("injected")
+    monkeypatch.setattr(AsyncSession, "commit", boom)
+    r = c.delete(f"/api/matches/{mids[1]}")
+    monkeypatch.undo()
+    assert r.status_code == 500
+    assert os.path.exists(f"{rows}/{sid}_1.txt")
+    assert [m["id"] for m in _meta(rows, sid)["matches"]] == [mids[1]]
+    assert c.get(f"/api/matches/{mids[1]}").status_code == 200
+
+
 def test_d1_deleted_match_stays_deleted_after_rebuild(iso):
     # D1: 매치 삭제(단건·일괄)는 meta 의 매치 항목도 뺀다 — rebuild 가 삭제 매치를 되살리지 않게
     c, rows, _ = iso

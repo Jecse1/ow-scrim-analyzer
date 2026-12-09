@@ -2006,6 +2006,7 @@ async def delete_match(match_id: str):
                     tprint(f"[DB] soft-delete match: {match_id}")
         except Exception as e:
             tprint(f"[DB] delete_match failed: {e}")
+            raise HTTPException(status_code=500, detail="DB error: match not deleted")
         # 스킬 저장소 정리는 부가 작업 — 실패해도 DB 삭제는 확정이므로 파일 삭제까지 진행(일괄 삭제와 같은 구조)
         if found_scrim_id:
             try:
