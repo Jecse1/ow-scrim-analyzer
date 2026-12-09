@@ -402,6 +402,20 @@ def test_team_rename_keeps_result_of_other_team(iso):
     assert {k: result(k) for k in mids} == live
 
 
+def test_session_rename_cannot_merge_two_teams_of_one_match(iso):
+    # 세션 팀명 정정이 한 매치의 두 팀을 같은 이름으로 만들면 422 — 선수 소속이 한 팀으로 합쳐져 되돌릴 수 없다
+    c, rows, _ = iso
+    sid, mids = _register(c, "mg", [_seg(t1="Team X", t2="Team Y"), _seg(t1=BASE, t2="Team X")],
+                          date="2026-11-11", hours=("13", "15"))
+    for i in (1, 2):
+        assert _upload(c, sid, i).status_code == 200
+    before = {k: _snap(c, v) for k, v in mids.items()}
+    r = c.patch(f"/api/sessions/{sid}", json={"teamRenameFrom": "Team X", "teamRenameTo": "Team Y"})
+    assert r.status_code == 422
+    assert {k: _snap(c, v) for k, v in mids.items()} == before
+    assert [(m["team1_name"], m["team2_name"]) for m in _meta(rows, sid)["matches"]] == [("Team X", "Team Y"), (BASE, "Team X")]
+
+
 @pytest.mark.parametrize("body", [b"",bytes(range(256)) * 10, b"a,b,c\n1,2,3\n"])
 def test_upload_without_player_stats_is_rejected(iso, body):
     # 선수 기록이 없는 파일(빈 파일·로그 아님)은 422 — 기존 매치 결과·원문 로그를 덮지 않는다(명단 API 와 같은 기준)

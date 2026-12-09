@@ -1583,6 +1583,11 @@ async def patch_session(scrim_id: str, body: SessionPatchInput):
             if rn_from:
                 # 세션 내 각 매치에 공용 치환 헬퍼 적용(매치 편집과 동일 로직 공유).
                 # 값 기반이라 결과는 기존 일괄 UPDATE와 동일 — 회귀 검증 대상.
+                # 한 매치의 두 팀이 같은 이름이 되면 선수 소속이 합쳐져 되돌릴 수 없다(매치 편집의 같은 이름 422 와 같은 규칙)
+                for m in (s.matches or []):
+                    if m.deleted_at is None and {m.team1_name, m.team2_name} == {rn_from, rn_to}:
+                        raise HTTPException(status_code=422,
+                                            detail=f"#{m.match_index} 매치의 1팀명과 2팀명이 같아집니다")
                 for m in (s.matches or []):
                     if m.deleted_at is not None:
                         continue
