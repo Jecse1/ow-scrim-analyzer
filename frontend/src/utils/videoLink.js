@@ -73,7 +73,21 @@ export function buildVideoLink(videoUrl, eventTimestamp, match, pauseOverride, d
 
   const finalTime = Math.max(0, Math.floor(targetVideoTime));
 
-  const cleanedUrl = videoUrl.replace(/[?&]t=[^&]*/g, '').replace(/[?&]$/, '');
-  const separator = cleanedUrl.includes('?') ? '&' : '?';
-  return `${cleanedUrl}${separator}t=${finalTime}`;
+  return withTimeParam(videoUrl, finalTime);
+}
+
+/**
+ * 영상 주소의 기존 시작 시각(쿼리 t=·조각 #t=)을 지우고 ?t=/&t= 로 sec 를 단다.
+ * 맨 앞 ?t= 를 지운 뒤 남은 쿼리를 ? 로 잇는다(예전: '…/ABC&si=x?t=…' 처럼 주소가 깨졌다).
+ */
+export function withTimeParam(videoUrl, sec) {
+  const hashAt = videoUrl.indexOf('#');
+  const hash = hashAt >= 0 ? videoUrl.slice(hashAt) : '';
+  const noHash = hashAt >= 0 ? videoUrl.slice(0, hashAt) : videoUrl;
+  const qAt = noHash.indexOf('?');
+  const path = qAt >= 0 ? noHash.slice(0, qAt) : noHash;
+  const params = qAt >= 0 ? noHash.slice(qAt + 1).split('&').filter(p => p && !/^t=/.test(p)) : [];
+  params.push(`t=${sec}`);
+  const keptHash = /^#t=/.test(hash) ? '' : hash;
+  return `${path}?${params.join('&')}${keptHash}`;
 }

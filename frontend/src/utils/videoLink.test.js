@@ -62,3 +62,18 @@ describe("buildVideoLink — 재시작 병합 매치 구간별 퍼즈", () => {
     }
   });
 });
+
+describe("buildVideoLink — 원래 주소의 t 파라미터 위치", () => {
+  const m = { video_offset: 100 };
+  it("맨 앞 ?t= 를 지워도 나머지 쿼리가 ? 로 이어진다", () => {
+    expect(buildVideoLink("https://youtu.be/ABC?t=30&si=xyz", 20, m)).toBe("https://youtu.be/ABC?si=xyz&t=120");
+    expect(buildVideoLink("https://www.youtube.com/watch?t=30&v=ABC", 20, m)).toBe("https://www.youtube.com/watch?v=ABC&t=120");
+  });
+  it("#t= 조각은 지우고 쿼리에 t 를 단다", () => {
+    expect(buildVideoLink("https://youtu.be/ABC#t=30", 20, m)).toBe("https://youtu.be/ABC?t=120");
+  });
+  it("기존 동작: 뒤쪽 &t=·t 없는 주소", () => {
+    expect(buildVideoLink("https://www.youtube.com/watch?v=ABC&t=5s", 20, m)).toBe("https://www.youtube.com/watch?v=ABC&t=120");
+    expect(buildVideoLink("https://youtu.be/ABC", 20, m)).toBe("https://youtu.be/ABC?t=120");
+  });
+});
