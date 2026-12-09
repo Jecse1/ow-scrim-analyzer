@@ -45,3 +45,10 @@ def test_english_log_names_map_to_korean():
     assert rows[0][3:6] == ["1팀", "P1", "허드슨"]
     assert rows[1][3:6] == ["2팀", "P2", "독트린"]
     assert not res.warnings
+
+
+def test_english_log_accented_hero_names_map_to_korean():
+    # 영어 로그 실제 표기의 액센트(Lúcio·Torbjörn)도 한글 정본으로 바꾼다 — 역파생은 액센트 없는 영문만 준다
+    out, res = normalize_text("[00:01:00] ,kill,60.0,Team 1,P1,Torbjörn,Team 2,P2,Lúcio,0,0,0\n")
+    assert out.split(",")[5] == "토르비욘" and out.split(",")[8] == "루시우"
+    assert not res.warnings
