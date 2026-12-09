@@ -10,6 +10,7 @@
 순수 함수(파일·DB·config 접근 없음). 같은 입력(텍스트·파일 이름·drift_sec)이면 같은 결과(재구축 재현용).
 줄 필드 위치는 log_parser 와 같이 '이벤트명 칸(parts[1]) 기준 +n' 으로 적는다.
 """
+import math
 import re
 import json
 import hashlib
@@ -77,9 +78,10 @@ def _ts_str(sec: int) -> str:
 
 def _num(s):
     try:
-        return float(s)
+        x = float(s)
     except (TypeError, ValueError):
         return None
+    return x if math.isfinite(x) else None   # nan·inf 는 숫자로 보지 않는다(int()·_fmt 가 예외)
 
 
 def _fmt(x: float) -> str:
@@ -126,7 +128,8 @@ class _Log:
             if ev == "match_start" and self.labels is None and len(parts) > 6:
                 self.map, self.mode = parts[3].strip(), parts[4].strip()
                 self.labels = (parts[5].strip(), parts[6].strip())
-            elif ev in ("round_start", "round_end") and len(parts) > 3:
+            # round_end 는 점수 두 칸(+4·+5)까지 있어야 파서가 읽는다 — 모자라면 파서처럼 건너뛴다
+            elif ev in ("round_start", "round_end") and len(parts) > (6 if ev == "round_end" else 3):
                 r, g = _num(parts[3]), _num(parts[2])
                 if r is None or g is None:
                     continue

@@ -155,6 +155,28 @@ def _sub(text, old, new, count=1):
     return text.replace(old, new, count)
 
 
+def test_short_round_end_is_skipped_like_parser():
+    # 점수 칸이 잘린 round_end 는 파서처럼 건너뛴다 — 끊긴 라운드 끝이 없으면 MergeError(422), IndexError(500) 아님
+    (a, na), (b, nb) = split_restart(continuous())
+    a = _sub(a, "[00:04:00] ,round_end,200,1,1팀,2,0,0,0,0", "[00:04:00] ,round_end,200,1,1팀")
+    assert _code([(a, na), (b, nb)]) == "merge_first_no_round_end"
+
+
+def test_non_finite_numbers_do_not_crash():
+    # 게임 시각이 nan 인 줄은 파서처럼 값 그대로 두고 병합한다(ValueError 로 500 이 나지 않게)
+    (a, na), (b, nb) = split_restart(continuous())
+    b = _sub(b, "[00:00:05] ,hero_spawn,0,1팀,A1,", "[00:00:05] ,hero_spawn,nan,1팀,A1,")
+    merged, _info = _merge([(a, na), (b, nb)])
+    assert ",hero_spawn,nan," in merged
+    # 라운드 번호가 nan 인 round_start 는 파서처럼 라운드 줄로 보지 않는다
+    (a, na), (b, nb) = split_restart(continuous())
+    a2 = a + "[00:04:03] ,round_start,0,nan,1팀,0,0,0\n"
+    try:
+        _merge([(a2, na), (b, nb)])
+    except MergeError:
+        pass
+
+
 def test_reject_no_file_time():
     (a, na), (b, nb) = split_restart(continuous())
     assert _code([(a, "first.txt"), (b, nb)]) == "merge_no_file_time"
