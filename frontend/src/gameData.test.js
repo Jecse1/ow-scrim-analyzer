@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import heroesDoc from '@gamedata/heroes.json';
-import { HEROES, KNOWN_HERO_NAMES, getHeroByName, getRole, getSkillName, getDisplayName, BANPICK_HEROES } from './gameData';
+import { HEROES, KNOWN_HERO_NAMES, getHeroByName, getRole, getSkillName, getDisplayName, BANPICK_HEROES, resolveMapEntry } from './gameData';
 
 // OverallStats 의 판정식과 같은 정규화(공백 제거 + 소문자)
 const normalize = (str) => (str || '').replace(/\s+/g, '').toLowerCase();
@@ -56,5 +56,12 @@ describe('허드슨', () => {
   it('banpick.order 는 겹치지 않는다', () => {
     const orders = heroesDoc.heroes.filter((h) => h.banpick).map((h) => h.banpick.order);
     expect(new Set(orders).size).toBe(orders.length);
+  });
+});
+
+describe('resolveMapEntry — 수기 매치 모드 라벨', () => {
+  it('소문자 영문·띄어쓰기 다른 표기도 같은 맵의 모드로 해석', () => {
+    expect(resolveMapEntry('dorado')?.modeLabelKo).toBe('호위');
+    expect(resolveMapEntry('도라도 ')?.modeLabelKo).toBe('호위');
   });
 });

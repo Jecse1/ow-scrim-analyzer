@@ -10,7 +10,7 @@ import { useTheme, FIXED_COLORS } from "./ThemeContext";
 import { useLanguage } from "./LanguageContext";
 import { buildVideoLink, hasVideo, withTimeParam } from "./utils/videoLink";
 import { useVod } from "./VodPlayerContext";
-import { getDisplayName, HERO_SKILL_MAP, getSkillName, getMapDisplayName, getHeroImageSrc, TANK_HEROES, SUPPORT_HEROES, MAPS, getModeLabel } from "./gameData";
+import { getDisplayName, HERO_SKILL_MAP, getSkillName, getMapDisplayName, getHeroImageSrc, TANK_HEROES, SUPPORT_HEROES, getModeLabel, resolveMapEntry } from "./gameData";
 import NoVideoModal from "./NoVideoModal";
 import { computeFights } from './utils/fightAnalysis';
 import WinnerOverrideControl from "./WinnerOverrideControl";
@@ -1667,7 +1667,7 @@ const MatchStats = ({ matchId, onBack, matchData: initialMatchData }) => {
   // ── 수기(source='manual') 매치: 이벤트 기반 분석 없음 — 결과 카드 + 안내 + [로그 추가] ──
   if (fetchedMatchData.source === 'manual') {
     const md = fetchedMatchData;
-    const mapEntry = MAPS.find(x => x.ko === md.map_name || x.en === md.map_name || (x.aliases || []).includes(md.map_name));
+    const mapEntry = resolveMapEntry(md.map_name);   // 제목(getMapDisplayName)과 같은 정본 해석
     const modeText = mapEntry ? getModeLabel(mapEntry.modeLabelKo) : '';
     const effWinner = md.winner || '';
     // 수기 매치 VOD: buildVideoLink(파서 좌표) 대신 t=video_start_sec 직접
