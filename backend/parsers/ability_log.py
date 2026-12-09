@@ -90,7 +90,7 @@ def extract_ability_data(log_text: str, parsed: dict) -> dict:
             phase_setup = True
             try:
                 setup_clock = float(parts[2])
-            except ValueError:
+            except (IndexError, ValueError):   # 시각 칸 없이 끊긴 줄
                 setup_clock = None
         elif et in ("setup_complete", "round_end", "match_end"):
             phase_setup = False

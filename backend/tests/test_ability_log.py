@@ -58,6 +58,13 @@ def test_extract_fields(fixture_text):
     assert by[("A2", "트레이서", 1, 400.0)]["round_no"] == 2
 
 
+def test_truncated_round_start_line_is_skipped(fixture_text):
+    # 이벤트명까지만 찍히고 끊긴 round_start 줄 하나로 매치의 스킬 자료가 통째로 빠지지 않는다(그 줄만 건너뜀)
+    text = fixture_text(FIXTURE)
+    d = _extract(text.rstrip("\n") + "\n[00:12:00] ,round_start\n")
+    assert d["raw_lines"] == 9 and len(d["uses"]) == 8
+
+
 def test_hero_time_per_hero(fixture_text):
     d = _extract(fixture_text(FIXTURE))
     ht = {(h["team_slot"], h["player_name"], h["hero_name"]): h["seconds"] for h in d["hero_time"]}
