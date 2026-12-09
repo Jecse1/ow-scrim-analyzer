@@ -365,6 +365,111 @@ def test_match_index_swap_keeps_logs_with_matches_after_rebuild(iso):
     assert {k: _snap(c, v) for k, v in mids.items()} == live
 
 
+def _index_swap_setup(c, hours):
+    """1번 = 재시작 병합 매치(part1·part2·병합본), 2번 = 단일 로그 매치."""
+    from restart_logs import continuous, split_restart
+    sid, mids = _register(c, "ixf", [_seg(map_name="도라도"), _seg(map_name="왕의 길")], date="2026-11-12", hours=hours)
+    parts = split_restart(continuous(rounds=2))
+    r = c.post("/api/matches/upload", data={"scrim_id": sid, "match_index": "1"},
+               files={"file": (parts[0][1], parts[0][0].encode("utf-8"), "text/plain"),
+                      "file2": (parts[1][1], parts[1][0].encode("utf-8"), "text/plain")})
+    assert r.status_code == 200, r.text
+    assert _upload(c, sid, 2, body=_fixture_log("hybrid_score.txt")).status_code == 200
+    return sid, mids
+
+
+def _row_files(rows, sid):
+    """{파일 이름: 내용} — meta 포함, 세션 파일 전부."""
+    out = {}
+    for n in sorted(os.listdir(rows)):
+        if n.startswith(f"{sid}_"):
+            with open(f"{rows}/{n}", "rb") as f:
+                out[n] = f.read()
+    return out
+
+
+def _fail_renumber_at(monkeypatch, scrims, at):
+    """'.renumber' 임시 이름이 걸린 os.replace 중 at 번째(1부터) 호출을 실패시킨다.
+    1단계 = 원래 이름 → 임시 이름(병합 매치 3개 + 단일 1개 = 4번), 2단계 = 임시 이름 → 새 이름."""
+    real = os.replace
+    n = {"k": 0}
+
+    def flaky(src, dst):
+        if str(src).endswith(".renumber") or str(dst).endswith(".renumber"):
+            n["k"] += 1
+            if n["k"] == at:
+                raise OSError("injected")
+        return real(src, dst)
+    monkeypatch.setattr(scrims.os, "replace", flaky)
+
+
+@pytest.mark.parametrize("fail", ["stage1", "stage2", "commit"])
+def test_match_index_swap_failure_restores_files_db_meta(iso, monkeypatch, fail):
+    # 순번 교환 도중 실패(파일 이동 1단계·2단계, DB 커밋): 500 — 파일·DB·meta·rebuild 결과가 요청 전과 같다
+    from sqlalchemy.ext.asyncio import AsyncSession
+    import routers.scrims as scrims
+    c, rows, _ = iso
+    sid, mids = _index_swap_setup(c, {"stage1": ("01", "02"), "stage2": ("03", "04"), "commit": ("05", "06")}[fail])
+    files_before, meta_before = _row_files(rows, sid), _meta(rows, sid)
+    snap_before = {k: _snap(c, v) for k, v in mids.items()}
+    if fail == "commit":
+        async def boom(self):
+            raise RuntimeError("injected")
+        monkeypatch.setattr(AsyncSession, "commit", boom)
+    else:
+        _fail_renumber_at(monkeypatch, scrims, 2 if fail == "stage1" else 5)
+    r = c.patch(f"/api/matches/{mids[1]}", json={"match_index": 2})
+    monkeypatch.undo()
+    assert r.status_code == 500
+    assert _row_files(rows, sid) == files_before
+    assert _meta(rows, sid) == meta_before
+    assert {k: _snap(c, v) for k, v in mids.items()} == snap_before
+    _rebuild(c)
+    assert {k: _snap(c, v) for k, v in mids.items()} == snap_before
+
+
+def test_match_index_swap_rollback_failure_keeps_every_file(iso, monkeypatch):
+    # 되돌리기까지 실패하면: 500, DB·meta 는 그대로, 파일은 지워지거나 덮이지 않는다(내용 전부 어딘가에 남음)
+    import routers.scrims as scrims
+    c, rows, _ = iso
+    sid, mids = _index_swap_setup(c, ("07", "08"))
+    files_before, meta_before = _row_files(rows, sid), _meta(rows, sid)
+    snap_before = {k: _snap(c, v) for k, v in mids.items()}
+    real = os.replace
+    n = {"k": 0}
+
+    def flaky(src, dst):
+        if str(src).endswith(".renumber") or str(dst).endswith(".renumber") or str(src).endswith(".txt"):
+            n["k"] += 1
+            if n["k"] >= 5:          # 2단계 첫 이동부터 실패 — 되돌리기(임시 이름 → 원래 이름)도 전부 실패
+                raise OSError("injected")
+        return real(src, dst)
+    monkeypatch.setattr(scrims.os, "replace", flaky)
+    r = c.patch(f"/api/matches/{mids[1]}", json={"match_index": 2})
+    monkeypatch.undo()
+    assert r.status_code == 500 and r.json()["detail"] == scrims.RENUMBER_ROLLBACK_FAILED
+    assert _meta(rows, sid) == meta_before
+    assert {k: _snap(c, v) for k, v in mids.items()} == snap_before
+    after = _row_files(rows, sid)
+    assert sorted(after.values()) == sorted(files_before.values())   # 내용은 하나도 사라지지 않음
+
+
+def test_match_index_change_does_not_overwrite_existing_file(iso):
+    # 새 번호에 이미 파일이 있으면(매치 없이 남은 파일) 덮지 않고 500 — 아무것도 바꾸지 않는다
+    import routers.scrims as scrims
+    c, rows, _ = iso
+    sid, mids = _index_swap_setup(c, ("09", "10"))
+    with open(f"{rows}/{sid}_3.txt", "w", encoding="utf-8") as f:
+        f.write("STALE")
+    files_before, meta_before = _row_files(rows, sid), _meta(rows, sid)
+    snap_before = {k: _snap(c, v) for k, v in mids.items()}
+    r = c.patch(f"/api/matches/{mids[2]}", json={"match_index": 3})
+    assert r.status_code == 500 and r.json()["detail"] == scrims.RENUMBER_FAILED
+    assert _row_files(rows, sid) == files_before
+    assert _meta(rows, sid) == meta_before
+    assert {k: _snap(c, v) for k, v in mids.items()} == snap_before
+
+
 def test_delete_match_db_failure_keeps_log_and_meta(iso, monkeypatch):
     # 단건 삭제: DB 커밋이 실패하면 500 — 원문 로그·meta 는 그대로(일괄 삭제와 같은 규칙)
     from sqlalchemy.ext.asyncio import AsyncSession

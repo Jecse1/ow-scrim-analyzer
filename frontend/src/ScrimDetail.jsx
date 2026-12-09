@@ -187,7 +187,7 @@ export default function ScrimDetail({ scrimId, onSelectMatch, onBack, onGoOveral
       setEditMatch(null);
       await fetchScrim();
     } catch (err) {
-      alert(t.sdEditFail + (err.response?.data?.detail || err.message));
+      alert(t.sdEditFail + errorDetailText(err, t));
     } finally { setBusy(false); }
   };
 

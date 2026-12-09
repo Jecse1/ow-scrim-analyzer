@@ -508,5 +508,7 @@ export default {
   lmErrOverlap: "두 로그의 시각이 겹칩니다 — 뒤 로그({name})가 앞 로그가 끝나기 전에 시작합니다.",
   lmErrTeam: "두 로그에 모두 있는 선수들의 팀 방향이 엇갈려 팀을 맞출 수 없습니다.",
   lmErrTeamNoCommon: "두 로그에 모두 나오는 선수가 없어 팀을 맞출 수 없습니다.",
+  sdRenumberFail: "로그 파일 번호를 옮기지 못해 순번을 바꾸지 않았습니다.",
+  sdRenumberRollbackFail: "순번은 바뀌지 않았지만 로그 파일 일부를 원래 이름으로 되돌리지 못했습니다. 서버 로그에서 파일 위치를 확인해 주세요.",
   lmErrAttacker: "다음 라운드 공격 팀이 앞 로그 기록과 다릅니다."
 };

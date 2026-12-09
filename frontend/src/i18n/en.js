@@ -508,5 +508,7 @@ export default {
   lmErrOverlap: "The logs overlap in time — the later log ({name}) starts before the earlier one ends.",
   lmErrTeam: "Players present in both logs disagree on team sides, so teams cannot be matched.",
   lmErrTeamNoCommon: "No player appears in both logs, so teams cannot be matched.",
+  sdRenumberFail: "Could not move the log files to the new number, so the order was not changed.",
+  sdRenumberRollbackFail: "The order was not changed, but some log files could not be moved back to their original names. Check the server log for their locations.",
   lmErrAttacker: "The next round's attacking team differs from the earlier log."
 };

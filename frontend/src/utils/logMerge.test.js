@@ -9,6 +9,16 @@ const MERGE = { parts: 2, names: ["Log-2026-01-01-10-00-00.txt", "Log-2026-01-01
   segments: [{ log_from_sec: 0, wall_from_sec: 0 }, { log_from_sec: 320, wall_from_sec: 324 }],
   warnings: [{ code: "merge_roster_changed", params: { added: ["B9"], removed: [] } }] };
 
+describe("errorDetailText — 순번 변경 실패(서버 고정 문자열)", () => {
+  const err = (detail) => ({ response: { data: { detail } } });
+  it("번호 이동 실패·되돌리기 실패는 i18n 안내, 다른 문자열은 그대로", () => {
+    expect(errorDetailText(err("log renumber failed"), ko)).toBe(ko.sdRenumberFail);
+    expect(errorDetailText(err("log renumber rollback failed"), ko)).toBe(ko.sdRenumberRollbackFail);
+    expect(ko.sdRenumberFail && ko.sdRenumberRollbackFail).toBeTruthy();
+    expect(errorDetailText(err("DB error"), ko)).toBe("DB error");
+  });
+});
+
 describe("logMerge 문구 — 팀 대응 실패 사유", () => {
   it("공통 선수가 없으면 '팀 방향이 엇갈림' 이 아니라 공통 선수 없음 문구", () => {
     const none = mergeErrorText({ code: "merge_team_ambiguous", params: { reason: "no_common_players" } }, ko);

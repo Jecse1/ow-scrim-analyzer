@@ -41,10 +41,17 @@ export function mergeErrorText(detail, t) {
   return `${t.lmErrPrefix}: ${key ? fill(t[key], detail.params) : fill(t.lmErrUnknown, { code: detail?.code })}`;
 }
 
+// 서버가 고정 문자열로 보내는 실패 사유 → i18n 키(routers/scrims.py RENUMBER_*)
+const DETAIL_KEYS = {
+  "log renumber failed": "sdRenumberFail",
+  "log renumber rollback failed": "sdRenumberRollbackFail",
+};
+
 // axios 오류의 detail → 사람이 읽을 문구(병합 오류면 i18n, 문자열이면 그대로, 그 밖은 JSON).
 export function errorDetailText(err, t) {
   const d = err?.response?.data?.detail;
   if (isMergeError(d)) return mergeErrorText(d, t);
+  if (typeof d === "string" && DETAIL_KEYS[d] && t[DETAIL_KEYS[d]]) return t[DETAIL_KEYS[d]];
   if (typeof d === "string") return d;
   return d ? JSON.stringify(d) : err?.message || "";
 }

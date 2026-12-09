@@ -508,5 +508,7 @@ export default {
   lmErrOverlap: "两份日志时间重叠 — 后一份日志（{name}）在前一份结束前就开始了。",
   lmErrTeam: "两份日志中共同选手的队伍方向不一致，无法对应队伍。",
   lmErrTeamNoCommon: "两份日志中没有共同的选手，无法对应队伍。",
+  sdRenumberFail: "无法移动日志文件的编号，顺序未更改。",
+  sdRenumberRollbackFail: "顺序未更改，但部分日志文件未能恢复为原名。请在服务器日志中确认文件位置。",
   lmErrAttacker: "下一回合的进攻方与前一份日志记录不同。"
 };

@@ -118,27 +118,60 @@ def _delete_match_file(scrim_id: str, match_index: int) -> list[str]:
     return warnings
 
 
-def _renumber_match_files(scrim_id: str, moves: list) -> bool:
+# 순번 변경 실패 응답(detail). 화면이 이 값으로 안내 문구를 고른다(ScrimDetail).
+RENUMBER_FAILED = "log renumber failed"                    # 아무것도 바꾸지 않음
+RENUMBER_ROLLBACK_FAILED = "log renumber rollback failed"  # DB·meta 는 그대로, 일부 파일이 옮겨진 채 남음(서버 로그에 위치)
+
+
+class _RenumberError(Exception):
+    def __init__(self, detail: str):
+        super().__init__(detail)
+        self.detail = detail
+
+
+def _undo_file_moves(done: list) -> list:
+    """옮긴 파일을 거꾸로 되돌린다. 되돌릴 자리에 이미 파일이 있거나 이동이 실패하면 그 파일은 그대로 두고
+    (지우거나 덮지 않는다) 남은 위치를 서버 로그에 적는다. 반환: 되돌리지 못한 [(현재 경로, 원래 경로)]."""
+    stuck = []
+    for src, dst in reversed(done):
+        try:
+            if os.path.exists(src):
+                raise FileExistsError(src)
+            os.replace(dst, src)
+        except OSError as e:
+            stuck.append((dst, src))
+            tprint(f"[PATCH] 로그 파일 되돌리기 실패 — 그대로 둠: {dst} (원래 {src}): {type(e).__name__}")
+    return stuck
+
+
+def _renumber_match_files(scrim_id: str, moves: list) -> list:
     """매치 순번 변경 시 원문 로그(+ 병합 원본) 파일 번호도 옮긴다. moves = [(옛 번호, 새 번호)].
     rebuild 는 파일 이름의 번호로 meta 매치를 찾으므로, 옮기지 않으면 교환된 두 매치가 서로의 로그를 파싱한다.
-    교환(1↔2)이 서로 덮어쓰지 않게 전부 임시 이름으로 옮긴 뒤 새 이름으로 옮긴다. 실패하면 False."""
-    staged = []
+    교환(1↔2)이 서로 덮어쓰지 않게 전부 임시 이름으로 옮긴 뒤 새 이름으로 옮긴다. 이미 있는 파일은 덮지 않는다.
+    DB 커밋 전에 부른다. 반환 = 실제로 한 이동 [(원래, 옮긴 곳)] — 커밋이 실패하면 _undo_file_moves 로 되돌린다.
+    중간에 실패하면 한 이동을 되돌리고 _RenumberError(되돌리기까지 실패하면 RENUMBER_ROLLBACK_FAILED)."""
+    stage1, stage2 = [], []
+    for old, new in moves:
+        srcs = [(f"{ROW_DATA_DIR}/{scrim_id}_{old}.txt", f"{ROW_DATA_DIR}/{scrim_id}_{new}.txt")]
+        srcs += [(path, f"{ROW_DATA_DIR}/{log_part_name(scrim_id, new, part)}")
+                 for _, part, path in list_log_part_files(ROW_DATA_DIR, scrim_id, old)]
+        for src, dst in srcs:
+            if os.path.exists(src):
+                tmp = f"{src}.renumber"
+                stage1.append((src, tmp))
+                stage2.append((tmp, dst))
+    done = []
     try:
-        for old, new in moves:
-            srcs = [(f"{ROW_DATA_DIR}/{scrim_id}_{old}.txt", f"{ROW_DATA_DIR}/{scrim_id}_{new}.txt")]
-            srcs += [(path, f"{ROW_DATA_DIR}/{log_part_name(scrim_id, new, part)}")
-                     for _, part, path in list_log_part_files(ROW_DATA_DIR, scrim_id, old)]
-            for src, dst in srcs:
-                if os.path.exists(src):
-                    tmp = f"{src}.renumber"
-                    os.replace(src, tmp)
-                    staged.append((tmp, dst))
-        for tmp, dst in staged:
-            os.replace(tmp, dst)
-        return True
+        for src, dst in stage1 + stage2:
+            if os.path.exists(dst):
+                raise FileExistsError(dst)
+            os.replace(src, dst)
+            done.append((src, dst))
+        return done
     except OSError as e:
-        tprint(f"[PATCH] 로그 파일 번호 변경 실패: {scrim_id} {moves}: {type(e).__name__}: {e}")
-        return False
+        tprint(f"[PATCH] 로그 파일 번호 변경 실패 — 되돌림: {scrim_id} {moves}: {type(e).__name__}: {e}")
+        stuck = _undo_file_moves(done)
+        raise _RenumberError(RENUMBER_ROLLBACK_FAILED if stuck else RENUMBER_FAILED)
 
 
 # 가정: meta.json 쓰기는 _json_lock + 임시 파일 교체로 원자적(단일 프로세스). meta 가 없으면 False.
@@ -1789,7 +1822,17 @@ async def patch_match(match_id: str, body: MatchPatchInput):
                 index_moves = [(old_idx, new_idx)] + ([(new_idx, old_idx)] if other else [])
 
             scrim_id = m.session_id
-            await db.commit()
+            # 원문 로그 번호는 DB 커밋 전에 옮긴다 — 실패하면 DB·meta 를 바꾸지 않고, 커밋이 실패하면 파일을 되돌린다
+            try:
+                moved = _renumber_match_files(scrim_id, index_moves) if index_moves else []
+            except _RenumberError as e:
+                raise HTTPException(status_code=500, detail=e.detail)
+            try:
+                await db.commit()
+            except Exception:
+                if _undo_file_moves(moved):
+                    raise HTTPException(status_code=500, detail=RENUMBER_ROLLBACK_FAILED)
+                raise
     except HTTPException:
         raise
     except Exception as e:
@@ -1802,9 +1845,7 @@ async def patch_match(match_id: str, body: MatchPatchInput):
         meta_ok = _meta_sync(scrim_id, "patch_match", _update_match_fields_in_meta, scrim_id, match_id, meta_fields) and meta_ok
     if swapped:
         meta_ok = _meta_sync(scrim_id, "patch_match", _update_match_fields_in_meta, scrim_id, swapped, {"match_index": old_idx}) and meta_ok
-    log_ok = True
     if index_moves:
-        log_ok = _renumber_match_files(scrim_id, index_moves)
         meta_ok = _meta_sync(scrim_id, "patch_match", _renumber_merge_files_in_meta, scrim_id, match_id, new_idx) and meta_ok
         if swapped:
             meta_ok = _meta_sync(scrim_id, "patch_match", _renumber_merge_files_in_meta, scrim_id, swapped, old_idx) and meta_ok
@@ -1827,8 +1868,6 @@ async def patch_match(match_id: str, body: MatchPatchInput):
         resp["warning"] = team_warning
     if not meta_ok:
         resp["meta_warning"] = "meta_sync_failed"
-    if not log_ok:
-        resp["log_warning"] = "log_sync_failed"
     return resp
 
 
