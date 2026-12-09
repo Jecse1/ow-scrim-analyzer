@@ -507,5 +507,6 @@ export default {
   lmErrSecondNoStats: "The later log ({name}) has no player stats.",
   lmErrOverlap: "The logs overlap in time — the later log ({name}) starts before the earlier one ends.",
   lmErrTeam: "Players present in both logs disagree on team sides, so teams cannot be matched.",
+  lmErrTeamNoCommon: "No player appears in both logs, so teams cannot be matched.",
   lmErrAttacker: "The next round's attacking team differs from the earlier log."
 };

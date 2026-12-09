@@ -9,6 +9,17 @@ const MERGE = { parts: 2, names: ["Log-2026-01-01-10-00-00.txt", "Log-2026-01-01
   segments: [{ log_from_sec: 0, wall_from_sec: 0 }, { log_from_sec: 320, wall_from_sec: 324 }],
   warnings: [{ code: "merge_roster_changed", params: { added: ["B9"], removed: [] } }] };
 
+describe("logMerge 문구 — 팀 대응 실패 사유", () => {
+  it("공통 선수가 없으면 '팀 방향이 엇갈림' 이 아니라 공통 선수 없음 문구", () => {
+    const none = mergeErrorText({ code: "merge_team_ambiguous", params: { reason: "no_common_players" } }, ko);
+    const mixed = mergeErrorText({ code: "merge_team_ambiguous", params: { reason: "mixed" } }, ko);
+    expect(none).toContain(ko.lmErrTeamNoCommon);
+    expect(mixed).toContain(ko.lmErrTeam);
+    expect(ko.lmErrTeamNoCommon).toBeTruthy();
+    expect(none).not.toBe(mixed);
+  });
+});
+
 describe("logMerge 문구", () => {
   it("병합 불가 detail → i18n 문구(배열 값은 쉼표로)", () => {
     const d = { code: "merge_no_file_time", params: { names: ["a.txt", "b.txt"] } };

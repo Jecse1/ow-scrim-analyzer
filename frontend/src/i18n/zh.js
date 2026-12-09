@@ -507,5 +507,6 @@ export default {
   lmErrSecondNoStats: "后一份日志（{name}）没有选手数据（player_stat）。",
   lmErrOverlap: "两份日志时间重叠 — 后一份日志（{name}）在前一份结束前就开始了。",
   lmErrTeam: "两份日志中共同选手的队伍方向不一致，无法对应队伍。",
+  lmErrTeamNoCommon: "两份日志中没有共同的选手，无法对应队伍。",
   lmErrAttacker: "下一回合的进攻方与前一份日志记录不同。"
 };

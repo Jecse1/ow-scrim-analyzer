@@ -31,8 +31,13 @@ export function isMergeError(detail) {
   return !!detail && typeof detail === "object" && typeof detail.code === "string" && detail.code.startsWith("merge_");
 }
 
+// 같은 코드라도 사유(params.reason)가 다른 문구가 필요한 경우
+const ERR_REASON_KEYS = {
+  merge_team_ambiguous: { no_common_players: "lmErrTeamNoCommon" },
+};
+
 export function mergeErrorText(detail, t) {
-  const key = ERR_KEYS[detail?.code];
+  const key = ERR_REASON_KEYS[detail?.code]?.[detail?.params?.reason] || ERR_KEYS[detail?.code];
   return `${t.lmErrPrefix}: ${key ? fill(t[key], detail.params) : fill(t.lmErrUnknown, { code: detail?.code })}`;
 }
 
